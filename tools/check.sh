@@ -11,6 +11,7 @@ blood check
 blood lint
 blood test
 blood build headless.main --opt 3 -o "$work/ichor"
+blood build reader.main --opt 3 -o "$work/reader"
 
 # Bloodletter must also work without the browser, plugins or workspace.
 cp -R engine/bloodletter "$work/bloodletter"
@@ -33,6 +34,8 @@ for suffix in ppm chatgpt claude; do
 done
 echo "Frame stream and both offline previews matched"
 python3 tests/integration/test_plugins.py .
+
+python3 -B tests/integration/test_reader.py "$work/reader"
 
 python3 -B -m unittest discover -s tests/integration -p 'test_benchmarks.py'
 mkdir -p .perf

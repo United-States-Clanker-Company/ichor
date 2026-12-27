@@ -1,0 +1,1 @@
+{"blocks":[{"id":"p1","kind":"code","language":"make","text":"all: build test\n\nbuild:\n\tblood build headless.main\n\tcp out/ichor .\n\ntest:\n\tblood test\t# runs everything\nname\tvalue\nlonger_name\tvalue"}],"captured":0.0,"ichor_document":1,"language":"en","omitted":[],"source":"https://example.com/","title":"Makefile"}

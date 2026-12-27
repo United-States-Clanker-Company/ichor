@@ -1,0 +1,250 @@
+{
+ "arabic": {
+  "geometry": "e7f89c2ae1e2fddceaaf9f5707431b06",
+  "layout": "aba1d37d8f1c328458ef013e3a2e836d",
+  "missing": 39,
+  "pdf": "unsupported",
+  "pixels": "56be1a11989bc60374ccbcbecafc6696"
+ },
+ "article-long": {
+  "geometry": "5f987c4347b584f376970a4bad6acd14",
+  "layout": "1170a4b9b07b39738a4e21f6b0587c57",
+  "missing": 0,
+  "pdf": "66f661fd2933f546cf227c8533910873",
+  "pixels": "285a17a581249f37e767cbdd48d60264"
+ },
+ "article-short": {
+  "geometry": "d32ec8a1473498aca5f4f4e8751692a5",
+  "layout": "e766abce4c7dc689f72ace11ebc0763d",
+  "missing": 0,
+  "pdf": "268f865ce64431b32edcc44f67fcf723",
+  "pixels": "778d679d8540699cff5c80e091511bac"
+ },
+ "changelog": {
+  "geometry": "a84cee8768b548ddb60cdeb008e335c9",
+  "layout": "5888b0c7f3ea42db3efa4be0da067a72",
+  "missing": 0,
+  "pdf": "76274eb48c34cfdb755ba9a3bb58d6da",
+  "pixels": "f908f57ce533e00a73152f812347c31c"
+ },
+ "cjk": {
+  "geometry": "642bf6eb1ed202c40366ee441b1fff3c",
+  "layout": "77e1446e7e1467f7bc209b62e8e3a806",
+  "missing": 61,
+  "pdf": "unsupported",
+  "pixels": "798b20188d15e50814331a12f36771b7"
+ },
+ "code-docs": {
+  "geometry": "a90c863da06ce5073929e37e38092dd7",
+  "layout": "ffe0e0e843fe377a96cc469b883acdcc",
+  "missing": 0,
+  "pdf": "f7fb9d06732b47ccb47ca35bd3dc8956",
+  "pixels": "9383db9317ed1b23d7f2cbff0ca2c6cc"
+ },
+ "code-long": {
+  "geometry": "d31bdfbed849589902c4d94e88c882e9",
+  "layout": "632da39670e549677d580430f35a8019",
+  "missing": 0,
+  "pdf": "dccd15162d82d3472cca716ce18c9120",
+  "pixels": "3db0f78bb2247f6c822bdfda90037f5e"
+ },
+ "code-tabs": {
+  "geometry": "ac5959ac8aaf6b3a06c925af8b84a41b",
+  "layout": "632da39670e549677d580430f35a8019",
+  "missing": 0,
+  "pdf": "13543d1817179192ba67879d2378c39a",
+  "pixels": "79ad1df9cc9bedb09cb54b967e4dfe69"
+ },
+ "combining": {
+  "geometry": "b5a268c16baaf4d1b63af569ad92bc36",
+  "layout": "4e45456e7dc3caff1e8037dfac3e402c",
+  "missing": 0,
+  "pdf": "c445840a770aa1e4919dd54e3b3bcd5d",
+  "pixels": "4363e56bda550689e8924f21ad3c3303"
+ },
+ "cyrillic": {
+  "geometry": "452db0555a29c358d6ccfc5bfc2c0e52",
+  "layout": "ab8e144557e517173bfa49654bc26ba9",
+  "missing": 0,
+  "pdf": "c25f0f5aad5c6dd7f87c8d171227f7c6",
+  "pixels": "5adb8497c04b4573ebd7cd793b04f80d"
+ },
+ "deep-nesting": {
+  "geometry": "dfd378f71a558a84ade3d3599ae018c9",
+  "layout": "96a9d80d12716024421ecb62894c077f",
+  "missing": 0,
+  "pdf": "1b71c54caeba963ce5d6d78fe5d470dc",
+  "pixels": "34af0ff494308b000f4fbf33189a17c4"
+ },
+ "docs-page": {
+  "geometry": "3943210beba222d55ff2afab1d63689d",
+  "layout": "3cff68c68b3440e2863d6e0b93e3a41f",
+  "missing": 0,
+  "pdf": "760bcd5dc244eccee33484b27f3486f4",
+  "pixels": "5409eca27bd397c3c5418115a3891a96"
+ },
+ "emoji": {
+  "geometry": "a9003557fe924ece63b73911cf018c6f",
+  "layout": "5499980de1e632a6c37f7eb3056744c7",
+  "missing": 3,
+  "pdf": "unsupported",
+  "pixels": "b3cde1607090d80c838a9072012bc948"
+ },
+ "empty": {
+  "geometry": "e3b0c44298fc1c149afbf4c8996fb924",
+  "layout": "86d1392b219ff967f876b21a5ea57803",
+  "missing": 0,
+  "pdf": "0ee2e6d46ba39f8b34208e824cee6a17",
+  "pixels": "d1f1ed5294e703c924074685f16f24f5"
+ },
+ "faq": {
+  "geometry": "e0077973b7926608cc9b6da0a08c5484",
+  "layout": "71575f4c50f234e0f053dbf67b9189c5",
+  "missing": 0,
+  "pdf": "8cd8dedd97d1b308a65c08264bc12d48",
+  "pixels": "1562f9eb913ac34c2805dba0ee514487"
+ },
+ "figures": {
+  "geometry": "ecdeafd7acc3f2925ccbd25c7ed11a74",
+  "layout": "844f270d9b94efc5feb83d541bcd5a7d",
+  "missing": 0,
+  "pdf": "61ab9a35655e8a3cdb31230a6dbace35",
+  "pixels": "7171f67634f9a23ad10b07d2e7ac73b6"
+ },
+ "greek": {
+  "geometry": "5e96e58ae8b9b2e8635383b353eb0f7b",
+  "layout": "0ad9ef9ca341cb24741cbee6dfd74bf2",
+  "missing": 0,
+  "pdf": "6df9e1a904f6f0f1da450840a66b0c85",
+  "pixels": "083adf9c0eef9b2adf18e34fbc8610de"
+ },
+ "headings": {
+  "geometry": "9698d32cbdd06fabb90ebac49891e16f",
+  "layout": "a1b4f0d16d02580b42899239365ecfee",
+  "missing": 0,
+  "pdf": "a70367d56239c6aebdb31c029733fa2d",
+  "pixels": "73ddf9759b413522d81626d71e0f52bb"
+ },
+ "hebrew-hindi": {
+  "geometry": "ff62a7e5ce59b22dd32b8c8afbebdccc",
+  "layout": "adf8226894508611906bdac6c82596eb",
+  "missing": 32,
+  "pdf": "unsupported",
+  "pixels": "2c46147f60967951b89ed8dc2883e2b1"
+ },
+ "inline-mix": {
+  "geometry": "77a549f1509c3af8faa5dc089ce351ad",
+  "layout": "dee28b3d6b1903fa59b28057779bc40e",
+  "missing": 0,
+  "pdf": "17fccbdf2793be93eb40b0e440c7f2bd",
+  "pixels": "4b8eaee85ed89c12ecd8e57ba4a9a049"
+ },
+ "latin-accents": {
+  "geometry": "59692b68b8f2b6e1ba93f2093d195cf5",
+  "layout": "f12932e2d0f70bb63beb5177c86a4f75",
+  "missing": 0,
+  "pdf": "5916a6ebf66a91d97f99bba17ae3294c",
+  "pixels": "a319c809b225a1b21fedadf24645ce1e"
+ },
+ "lists-loose": {
+  "geometry": "ad71a34209143507ca1dc142e478f683",
+  "layout": "d0eee39dd1759003e32ee6d0863dd429",
+  "missing": 0,
+  "pdf": "85917672b0e9d54094d05b6823f115c2",
+  "pixels": "00d44c5373aaa61d7f5100521b1e378c"
+ },
+ "lists-nested": {
+  "geometry": "886917ab02c140c3120011517df63b7a",
+  "layout": "5f460373e6899d8192f83dee1d458dd7",
+  "missing": 0,
+  "pdf": "414f59b0753aa05b8d98ffa1c52553f4",
+  "pixels": "5d0eaa37ae7083af58a9c85985039a83"
+ },
+ "lists-ordered": {
+  "geometry": "6deabdc9acee6d5881d10e39e76086fa",
+  "layout": "a3eb8107c842148b82d7955a62a0cd43",
+  "missing": 0,
+  "pdf": "2c1f929e253bff418d93beac15a40880",
+  "pixels": "a42bd5b8093e81ad178d9578b69d74d8"
+ },
+ "long-words": {
+  "geometry": "9767e99b31275597a6e8de6fbc8cec5f",
+  "layout": "c193286744368bd475c4f2b2b3246499",
+  "missing": 0,
+  "pdf": "798a7e30597a1aeafb663c005b3ca005",
+  "pixels": "5dff088b25b64eabf9253164e936ae27"
+ },
+ "news": {
+  "geometry": "78bcd5a1fce8aa17bbb63014b186a4d5",
+  "layout": "8ad2b96bf2ea6df1d190708a0dbdf874",
+  "missing": 0,
+  "pdf": "2c1a2822c20dc22e5eb1dde80439a1fa",
+  "pixels": "6a051d631df3fab7cdc2b92779bfbf52"
+ },
+ "poem": {
+  "geometry": "b5e9581a092532a18be891dae5201e30",
+  "layout": "fae87fedc8eab93f2cd5ecf0c561b7c7",
+  "missing": 0,
+  "pdf": "021ad870eccece55f904b941a7122114",
+  "pixels": "0a535b5b617d56ba559f27881aaa3c72"
+ },
+ "punctuation": {
+  "geometry": "8baf1ee7f52abf8022b8dce8c4204679",
+  "layout": "5edf35d33d5ee8c480e758bcc611f997",
+  "missing": 0,
+  "pdf": "2c2df49e5aa9907f93bbb259883a0ecd",
+  "pixels": "38c896ff02041237325bf0fa6d09208a"
+ },
+ "quotes": {
+  "geometry": "215f4db0ac61780179be49a999c6c80d",
+  "layout": "713959433652b7dc34b8f892d3cd0164",
+  "missing": 0,
+  "pdf": "bdf4ac677ea16a340b07835d1eb1d0e2",
+  "pixels": "45c9c0fbc3b4be5fd8ac8ec3a3b996f0"
+ },
+ "symbols": {
+  "geometry": "894cb2c062d9d1320de5df502b789ef8",
+  "layout": "4e45456e7dc3caff1e8037dfac3e402c",
+  "missing": 0,
+  "pdf": "0751868d2776790e19001a410c5e7d67",
+  "pixels": "0c7e8832fc4880606f633e842fb98951"
+ },
+ "table-columns": {
+  "refused": "unsupported"
+ },
+ "table-digest": {
+  "geometry": "6758f8b4b175d1ab182819b44ce0308a",
+  "layout": "e0597734c14042d2a488fc30ac77fe2d",
+  "missing": 0,
+  "pdf": "2c747a3c4bb1f1a4179c575411bb5040",
+  "pixels": "b75dacaaf00912ff2b328db9d65cb651"
+ },
+ "table-prose": {
+  "geometry": "2a1c122d0c42b26b1e6b54c0f51531d4",
+  "layout": "b8d4bc5744ea3b204867d06505cd0287",
+  "missing": 0,
+  "pdf": "7fe25856a291a29ac8bf91fe4082df87",
+  "pixels": "2dec35d248d070d59dd156f20083f9bf"
+ },
+ "table-spans": {
+  "geometry": "422a095b5f5afc61bd758b48e21aca40",
+  "layout": "ff07b06f849a8515cfac5ba9c13bbc3f",
+  "missing": 0,
+  "pdf": "559872085e3d3d05d47dce07ca551b90",
+  "pixels": "315d422f364d131a587c7e08b3371af9"
+ },
+ "table-wide": {
+  "geometry": "689db374a133f18965ffeca35bed3213",
+  "layout": "9792d22ab13c0ecb964e3416f775cc8b",
+  "missing": 0,
+  "pdf": "a92c9efca564a07c17b21cd95753b44b",
+  "pixels": "efe6c8c5a5dacfd2b8b3c3facad1c90a"
+ },
+ "title-only": {
+  "geometry": "a23fd257caaaba2dd1a522d06b8d7b1e",
+  "layout": "f5628442c2c9b997725985d92bcdc963",
+  "missing": 0,
+  "pdf": "22669933d0d69b95113e828ad7a166b2",
+  "pixels": "de291de285b39f625e3938c07407c640"
+ }
+}

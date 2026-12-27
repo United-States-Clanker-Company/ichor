@@ -23,9 +23,11 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$bundle/Resources/Ichor.icns"
 blood build desktop.main --opt 3 -o "$bundle/MacOS/Bloodletter"
+blood build reader.main --opt 3 -o "$bundle/MacOS/BloodletterReader"
 xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O \
-    "$native"/*.swift -o "$bundle/MacOS/Ichor"
+    "$native"/*.swift "$native"/*/*.swift -o "$bundle/MacOS/Ichor"
 codesign --force --sign - "$bundle/MacOS/Bloodletter"
+codesign --force --sign - "$bundle/MacOS/BloodletterReader"
 codesign --force --sign - "$work/Ichor.app"
 codesign --verify --deep --strict "$work/Ichor.app"
 if [ -e .build/Ichor.app ]; then mv .build/Ichor.app "$work/previous.app"; fi

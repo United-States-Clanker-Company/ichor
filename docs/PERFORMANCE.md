@@ -26,6 +26,58 @@ The [band writer test](../apps/headless/stream.blood) separately caps new heap b
 
 Allocation counts exclude memory already held by the live surface. Peak RSS, reflow time and CLI latency are diagnostics. The one-shot CLI uses a streaming writer and the desktop app launches a helper for each render. Neither path performs the warm edits measured here.
 
+## Document engine
+
+[`measure.swift`](../tests/visual/document/measure.swift) times [`DocumentRenderer`](../apps/desktop/macOS/Reader/DocumentRenderer.swift) driving the sandboxed helper. Medians of 15 runs with minimum–maximum, release builds, Apple M5, macOS 27.3, one uncounted warmup. The machine was busy with other work (load average 111–120 on 10 cores), so helper CPU time is listed beside wall time. The viewport is 704 × 800 points at 2×.
+
+| Work | 900 words, 73 lines | 11,500 words, 960 lines |
+|---|---:|---:|
+| Launch to first band, ms (target 50) | 14.7 (11.8–23.1) | 16.8 (14.7–19.4) |
+| · validate in Swift | 0.3 | 2.6 |
+| · launch, load 7 fonts, decode | 10.4 | 8.8 |
+| · first layout | 0.3 | 1.8 |
+| · first 1408 × 1600 band | 3.6 | 3.3 |
+| Helper CPU to first band, ms | 11.7 (9.4–17.7) | 12.1 (10.3–14.1) |
+| Relayout at another width, ms | 0.30 (0.20–0.70) | 1.67 (1.63–1.90) |
+| Band after a jump, ms | 2.55 (1.98–6.03) | 2.17 (1.91–2.63) |
+| Geometry for one screen, ms | 0.63 (0.46–1.24) | 0.44 (0.39–0.48) |
+| PDF export, ms | 0.93 (0.78–1.52) | 6.12 (5.93–7.10) |
+| PDF size, KiB | 20 | 110 |
+| Helper peak RSS at first band, MiB | 10.3 (10.3–10.3) | 10.8 (10.8–10.8) |
+
+**Launch is the limiter.** Starting and stopping the helper on empty input took 2.3 ms bare and 7.4 ms through `sandbox-exec`. `/usr/bin/true` took 1.7 and 7.0. Most of the rest is reading fonts and moving 6.4 MB of pixels through a pipe. Starting the helper before the page is extracted hides the launch. With the load average near 300 the same medians were 22.6 and 36.7 ms, with single runs up to 120 ms.
+
+Five live pages passed through a rough extractor made documents of 3–64% of their HTML: MDN 11 of 316 KiB, Wikipedia 78 of 311, Python 53 of 114, the Go blog 17 of 44 and the Rust book 35 of 55. Ichor's own extractor will differ.
+
+### Fidelity
+
+[`compare.py`](../tests/visual/document/compare.py) renders the [36-document corpus](../tests/visual/document/corpus) in Bloodletter and in WebKit, with the same fonts and equivalent CSS. It compares where each line begins, where blocks and lines sit, and coverage in 8 × 8 point cells.
+
+| Result | Documents |
+|---|---:|
+| Within limits | 29 |
+| Different by design | 2 |
+| Left to WebKit: missing characters or a 40-column table | 5 |
+
+- Every line in the 29 begins at the same character, 1,440 lines in all. The largest block offset is 0.47 points and the largest line-edge difference 1.05. WebKit moves padded code to whole points, which accounts for the latter. Mean coverage differs by at most 0.004.
+- `code-long` breaks a path after its slashes, as UAX #14 allows, where WebKit splits a word. `table-digest` breaks a 128-digit word that WebKit lets overflow the page.
+- The limits are 99% of line starts, 0.6 points per block, 1.25 points per edge and 0.006 mean coverage. They sit just above the worst accepted result, so a new difference fails.
+
+[`wpt.py`](../tests/visual/document/wpt.py) reads 1,230 tests in seven `css/css-text` directories of web-platform-tests at `4ad746aa`. It can express 243 of them, as 355 line-breaking cases that run in `blood test`. All 243 pass. The other 987 are unsupported, mostly because they need another font, script, a missing CSS property or a picture as reference. None of the 395 `css-tables` tests can be expressed, since they depend on CSS widths, borders or script. Table layout is checked against WebKit instead. [`check_fonts.py`](../tests/visual/document/check_fonts.py) matches fontTools on 4,778 advances and 7,553 kerning pairs in 68 web-platform-tests fonts.
+
+### Hostile input
+
+[`fuzz.py`](../tests/visual/document/fuzz.py) damages fonts, documents, settings, pictures and frames from a seed. 9,000 cases produced replies or clean refusals, with no trap, hang or process above 44 MiB. `tools/check.sh` repeats 300. Documents built to reach each limit lay out in under 0.2 seconds and use less than 100 MiB.
+
+```sh
+python3 tests/integration/test_reader.py READER            # protocol, goldens, sandbox, Swift client
+python3 tests/integration/test_reader.py READER --record   # after an intended visual change
+python3 tests/visual/document/fuzz.py READER 1 1500
+python3 tests/visual/document/compare.py READER WEBKIT OUT  # needs Pillow and NumPy
+```
+
+Build `READER` with `blood build reader.main --opt 3 -o READER` and `WEBKIT` with `swiftc -O tests/visual/document/webkit.swift -o WEBKIT`.
+
 ## Historical Flint 0.2 comparison
 
 **The 100× goal holds for single-character edit time and new allocations per edit. It does not hold for general rendering or peak process memory.** The original reflow workload improved 5.19×. A complete single-file export took about the same wall time and used 49% less peak memory.

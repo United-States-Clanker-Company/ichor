@@ -1,0 +1,9 @@
+Package {
+    name: "reader"
+    version: "0.1.0"
+    entry: "reader.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "bloodletter" }
+    ]
+}
