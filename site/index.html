@@ -9,84 +9,66 @@
 <link rel="icon" href="icon.png">
 <script src="pass.js" defer></script>
 <style>
-/* The look of the app's start page. Colors and sizes come from Theme.swift and StartPage.swift. */
 @font-face { font-family: "Grenze Gotisch"; src: url(GrenzeGotisch.ttf); font-weight: 100 900; }
-:root { color-scheme: dark; --ink: #06090c; --garnet: #ff354c; --bone: #dddad5; --shade: rgb(0 0 0 / .62); }
+:root { color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; }
+html { overflow: hidden; overscroll-behavior: none; }
 body {
-  min-height: 100vh; padding: 36px 40px; display: grid; align-content: center; justify-items: center;
-  background: var(--ink); color: #fff; font: 14px/1.4 -apple-system, system-ui, sans-serif;
+  height: 100dvh; overflow: clip; padding: 0 24px; display: grid; align-content: center; justify-items: center;
+  background: #06090c; color: #fff; font: 19px/1.45 -apple-system, system-ui, sans-serif;
 }
 .pass {
   position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
   background: url(Pass.jpg) top / cover;
 }
-.pass canvas {
-  position: absolute; top: 0; left: 50%; translate: -50% 0; width: max(100%, 400vh / 3);
-  mask-image: linear-gradient(#000 85%, transparent);
+.pass video {
+  width: 100%; height: 100%; object-fit: cover; object-position: top;
+  animation: reveal .5s ease-out;
 }
+@keyframes reveal { from { opacity: 0; } }
 .pass::after {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(transparent 28%, rgb(0 0 0 / .24) 46%, var(--shade) 64%, var(--shade) 82%, transparent);
+  background: radial-gradient(ellipse 410px 270px, rgb(0 0 0 / .78), transparent);
 }
-h1 { display: flex; align-items: center; gap: 6px; height: 112px; filter: drop-shadow(0 0 10px #000); }
-h1 img { height: 80px; filter: drop-shadow(0 0 14px rgb(255 59 48 / .24)); }
+h1 { display: flex; align-items: center; gap: 8px; font: 400 128px/1 "Grenze Gotisch", serif; filter: drop-shadow(0 0 10px #000); }
+h1 img { width: .88em; height: .88em; }
 h1 span {
-  font: 400 106px/1.2 "Grenze Gotisch", serif; translate: 0 -11px;
-  background: linear-gradient(#fff, var(--bone), #989899); background-clip: text; -webkit-background-clip: text; color: transparent;
+  translate: 0 -.1em; background: linear-gradient(#fff, #dddad5, #989899);
+  background-clip: text; -webkit-background-clip: text; color: transparent;
 }
-p, h2 { text-shadow: 0 0 3px #000, 0 0 8px #000; }
-.about { max-width: 488px; margin-top: 12px; font-size: 16px; text-align: center; text-wrap: balance; }
+p { max-width: 460px; margin-top: 12px; text-align: center; text-wrap: balance; text-shadow: 0 1px 5px #000, 0 0 12px #000; }
 .download {
-  display: flex; align-items: center; gap: 14px; width: 100%; max-width: 488px; height: 55px; margin-top: 27px; padding: 0 19px;
-  background: #14171a; border: 1px solid rgb(255 255 255 / .3); border-radius: 15px; box-shadow: 0 6px 28px rgb(0 0 0 / .6);
-  color: #fff; font-size: 16px; font-weight: 500; text-decoration: none;
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  width: min(100%, 320px); min-height: 68px; margin-top: 32px;
+  color: #fff; font-size: 20px; font-weight: 600; text-decoration: none;
+  background: linear-gradient(#cb1531, #96091f); border: 1px solid #ed4558; border-radius: 16px;
+  box-shadow: inset 0 1px rgb(255 255 255 / .18), 0 8px 28px #000, 0 0 32px rgb(195 8 32 / .24);
 }
-.download:hover { background: #24292e; border-color: var(--garnet); }
-.download:focus-visible { outline: 2px solid var(--garnet); outline-offset: 3px; }
-.download svg { width: 18px; color: var(--garnet); }
-.download small { margin-left: auto; padding: 3px 7px; border-radius: 6px; background: rgb(255 255 255 / .09); font-size: 13px; }
-.needs { margin-top: 12px; text-align: center; text-wrap: balance; }
-section { width: 100%; max-width: 682px; margin-top: 56px; }
-h2 { margin-bottom: 15px; font-size: 15px; font-weight: 600; }
-ol { display: grid; gap: 8px; padding: 0; list-style: none; counter-reset: step; }
-li {
-  display: grid; grid-template-columns: 34px 1fr; column-gap: 14px; align-items: center; padding: 10px 12px;
-  background: rgb(16 19 22 / .94); border: 1px solid rgb(255 255 255 / .16); border-radius: 12px; counter-increment: step;
+.download:hover { filter: brightness(1.15); }
+.download:active { filter: brightness(.9); }
+.download:focus-visible { outline: 3px solid #fff; outline-offset: 5px; }
+.download svg { width: 22px; }
+@media (max-width: 520px), (max-height: 440px) {
+  body { padding-inline: 20px; font-size: 16px; }
+  h1 { font-size: 88px; gap: 5px; }
+  p { margin-top: 8px; max-width: 360px; }
+  .download { min-height: 60px; margin-top: 24px; font-size: 18px; }
 }
-li::before {
-  content: counter(step); grid-row: span 2; height: 34px; border-radius: 6px; background: #3a0f17; color: var(--bone);
-  font: 22px/32px "Grenze Gotisch", serif; text-align: center;
+@media (max-height: 290px) {
+  h1 { font-size: 68px; }
+  .download { min-height: 48px; margin-top: 12px; }
 }
-li b { font-weight: 500; }
-li span { grid-column: 2; color: rgb(255 255 255 / .65); font-size: 13px; }
-@media (max-width: 599px), (max-height: 519px) {
-  body { padding: 18px 20px; }
-  h1 { gap: 4px; height: 72px; }
-  h1 img { height: 51px; }
-  h1 span { font-size: 68px; translate: 0 -7px; }
-  .download { margin-top: 18px; }
-  section { margin-top: 24px; }
-}
-@media (max-width: 599px) { :root { --shade: rgb(0 0 0 / .76); } }
 </style>
 </head>
 <body>
-<div class="pass" aria-hidden="true"><canvas hidden></canvas></div>
-<h1><img src="Mark.png" alt=""><span>Ichor</span></h1>
-<p class="about">A native Mac browser for people who keep a lot open and want to find it again.</p>
-<a class="download" href="Ichor.zip" download>
-  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v9M5 7.5l4 4 4-4M2.5 16h13"/></svg>
-  Download for Mac <small>.zip</small>
+<div class="pass" aria-hidden="true">
+  <video hidden muted loop playsinline preload="none" disablepictureinpicture></video>
+</div>
+<h1><img src="icon.png" alt=""><span>Ichor</span></h1>
+<p>A native Mac browser for people who keep a lot open and want to find it again.</p>
+<a class="download" href="Ichor.dmg" download>
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v11M5 8l5 5 5-5M3 17h14"/></svg>
+  Download for Mac
 </a>
-<p class="needs">macOS Golden Gate or later, on Apple silicon</p>
-<section>
-  <h2>Opening it the first time</h2>
-  <ol>
-    <li><b>Move Ichor to Applications</b><span>Open the download if it is still a .zip, then drag Ichor across.</span></li>
-    <li><b>Open Ichor, then choose Done</b><span>Your Mac warns that Apple could not verify it. Do not choose Move to Trash.</span></li>
-    <li><b>Choose Open Anyway</b><span>It is in System Settings ▸ Privacy &amp; Security, near the bottom.</span></li>
-  </ol>
-</section>
 </body>
 </html>

@@ -1,12 +1,11 @@
 #!/bin/sh
-# Build the app locally, or reuse the published archive for a web deploy.
+# Build the disk image locally, or reuse the published one for a web deploy.
 set -eu
 cd "$(dirname "$0")/.."
 mode=${1:-}
 native=apps/desktop/macOS
 icon=$native/Artwork/Ichor.png
-set -- "$native/Artwork/Etching/Pass.jpg" "$native/Artwork/Etching/Mark.png" \
-    "$native/Fonts/GrenzeGotisch.ttf" "$native/Fonts/OFL.txt"
+set -- "$native/Artwork/Etching/Pass.jpg" "$native/Fonts/GrenzeGotisch.ttf" "$native/Fonts/OFL.txt"
 
 case "$mode" in
     --unchanged)
@@ -17,7 +16,7 @@ case "$mode" in
         exit 0 ;;
     --web) ;;
     '')
-        if [ "$(uname -m)" != arm64 ]; then echo "The page promises an Apple silicon app. Build it on one." >&2; exit 1; fi
+        if [ "$(uname -m)" != arm64 ]; then echo "Build the release on an Apple silicon Mac." >&2; exit 1; fi
         tools/build-desktop.sh ;;
     *) echo "Usage: tools/build-site.sh [--web | --unchanged]" >&2; exit 2 ;;
 esac
@@ -28,18 +27,22 @@ mkdir -p "$site"
 cp -R site/. "$site/"
 cp "$@" "$site/"
 if command -v sips >/dev/null; then
-    sips -Z 128 "$icon" --out "$site/icon.png" >/dev/null
+    sips -Z 256 "$icon" --out "$site/icon.png" >/dev/null
 else
-    convert "$icon" -resize 128 "$site/icon.png"
+    convert "$icon" -resize 256 "$site/icon.png"
 fi
+image=Ichor.dmg
 if [ "$mode" = --web ]; then
     store=https://nmndrlykheoooha2.public.blob.vercel-storage.com
-    digest=$(cut -d ' ' -f 1 site/Ichor.zip.sha256)
-    curl -fsS --retry 3 "$store/$digest/Ichor.zip" -o "$site/Ichor.zip"
-    (cd "$site" && sha256sum -c Ichor.zip.sha256)
+    digest=$(cut -d ' ' -f 1 "$site/$image.sha256")
+    curl -fsS --retry 3 "$store/$digest/$image" -o "$site/$image"
+    (cd "$site" && sha256sum -c "$image.sha256")
 else
-    # ditto keeps the signature intact.
-    ditto -c -k --keepParent .build/Ichor.app "$site/Ichor.zip"
-    (cd "$site" && shasum -a 256 Ichor.zip > Ichor.zip.sha256)
+    stage=$(mktemp -d "$PWD/.build/dmg.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    ditto .build/Ichor.app "$stage/Ichor/Ichor.app"
+    ln -s /Applications "$stage/Ichor/Applications"
+    diskutil image create from "$stage/Ichor" "$site/$image"
+    (cd "$site" && shasum -a 256 "$image" > "$image.sha256")
 fi
 echo "Built $PWD/$site"

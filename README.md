@@ -27,14 +27,14 @@ To ship a new app, run the following on an Apple silicon Mac with the Vercel CLI
 
 ```sh
 tools/build-site.sh
-digest=$(cut -d ' ' -f 1 .build/site/Ichor.zip.sha256)
+digest=$(cut -d ' ' -f 1 .build/site/Ichor.dmg.sha256)
 vercel env run --project ichor --scope united-states-clanker-company --environment development -- \
-    env -u VERCEL_OIDC_TOKEN vercel blob put .build/site/Ichor.zip --access public --pathname "$digest/Ichor.zip"
+    env -u VERCEL_OIDC_TOKEN vercel blob put .build/site/Ichor.dmg --access public --pathname "$digest/Ichor.dmg"
 ```
 
-After the upload succeeds, copy `.build/site/Ichor.zip.sha256` to `site/Ichor.zip.sha256` and commit it. Web builds fetch the archive from Vercel Blob and verify its checksum before publishing. Keep older archives so earlier commits can still build.
+After the upload succeeds, copy `.build/site/Ichor.dmg.sha256` to `site/Ichor.dmg.sha256` and commit it. Web builds fetch the disk image from Vercel Blob and verify its checksum before publishing. Keep older downloads so earlier commits can still build.
 
-The app is not notarized, so the page tells people how to get past the macOS warning. Remove those steps once you sign with a Developer ID certificate and notarize the app.
+The disk image contains `Ichor.app` and a shortcut to Applications. The default build signs the app ad hoc and does not notarize it.
 
 ## What it does
 
