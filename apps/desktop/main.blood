@@ -1,26 +1,17 @@
 namespace desktop
 
-// Render, preview and send read one page on stdin, so the pixels and the excerpt share a snapshot.
+// Render reads one local page on stdin.
 // Compose reads selected passages. Deliver reads the exact bytes compose returned.
 @derive(Copy)
 priv enum Action {
-    Render, Ask { provider: ichor.Plugin, mode: ichor.Delivery }
-    Compose { provider: ichor.Plugin }, Deliver { provider: ichor.Plugin }
+    Render, Compose { provider: ichor.Plugin }, Deliver { provider: ichor.Plugin }
 }
 
 priv fn action(args: [str]) -> Action fails { ichor.Invalid } {
     if args.len() == 2 && args[0] == "render" { return .Render }
     if args.len() == 2 && args[0] == "compose" { return .Compose { provider: ichor.plugin(args[1])? } }
     if args.len() == 3 && args[0] == "deliver" { return .Deliver { provider: ichor.plugin(args[1])? } }
-    if args.len() == 4 {
-        let mode = match args[0] {
-            "preview" => ichor.Delivery.Preview,
-            "send" => ichor.Delivery.Send,
-            _ => fail ichor.Invalid { reason: "expected preview or send" }
-        }
-        return .Ask { provider: ichor.plugin(args[2])?, mode }
-    }
-    fail ichor.Invalid { reason: "expected render WIDTH, preview|send WIDTH PROVIDER QUESTION, compose PROVIDER or deliver PROVIDER DIGEST" }
+    fail ichor.Invalid { reason: "expected render WIDTH, compose PROVIDER or deliver PROVIDER DIGEST" }
 }
 
 priv fn input_limit(a: Action) -> u64 {
@@ -45,10 +36,6 @@ priv fn respond(args: [str], input: str) -> Vec<u8>
         .Render => {
             let l = lay_out(args[1], input)?
             bloodletter.rasterize(bloodletter.display_list(l.page, l.height), l.width, l.height)
-        }
-        .Ask { provider, mode } => {
-            let l = lay_out(args[1], input)?
-            std.bytes.of_str(provider.ask_page(l.page, l.width, l.height, args[3], mode)?)
         }
         .Compose { provider } => std.bytes.of_str(provider.compose(input)?),
         .Deliver { provider } => std.bytes.of_str(provider.deliver_reviewed(input, args[2])?)

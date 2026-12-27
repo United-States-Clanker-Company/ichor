@@ -2,7 +2,8 @@ import SwiftUI
 
 struct StartPage: View {
     let browser: Browser
-    @State private var overOpen = false
+    @State private var overEntry = false
+    @State private var recent: [HistoryEntry] = []
 
     var body: some View {
         GeometryReader { area in
@@ -27,23 +28,31 @@ struct StartPage: View {
                     .frame(height: condensed ? 72 : 112)
                     .shadow(color: .black, radius: 10)
 
-                    openFile(showShortcut: area.size.width >= 400)
+                    entry(showShortcut: area.size.width >= 400)
                         .padding(.top, condensed ? 18 : 27)
-                    Text("or drop a file on this page")
-                        .font(.system(size: 14)).shadow(color: .black, radius: 3)
-                        .padding(.top, 12)
-                    Text("Sample pages").font(.system(size: 15, weight: .semibold))
-                        .shadow(color: .black, radius: 3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, condensed ? 24 : 56).padding(.bottom, 15)
-                    samples {
-                        ForEach(Sample.allCases, id: \.self) { sample in
-                            SampleButton(sample: sample, compact: compact) {
-                                guard let url = sample.url
-                                else { browser.message = "This sample is missing from the app."; return }
-                                browser.open(url)
+                    Button { browser.chooseFile() } label: { Text("or open a file, or drop one here").font(.system(size: 14)).shadow(color: .black, radius: 3) }
+                        .buttonStyle(.plain).padding(.top, 12)
+                    HStack {
+                        Text(recent.isEmpty ? "Sample pages" : "Recently read").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !recent.isEmpty {
+                            Button { Commands.run("recall", in: browser) } label: { Text("Search history  ⌘Y").font(.system(size: 13)) }.buttonStyle(.plain).foregroundStyle(Color.bone)
+                        }
+                    }
+                    .shadow(color: .black, radius: 3)
+                    .padding(.top, condensed ? 24 : 56).padding(.bottom, 15)
+                    if recent.isEmpty {
+                        samples {
+                            ForEach(Sample.allCases, id: \.self) { sample in
+                                SampleButton(sample: sample, compact: compact) {
+                                    guard let url = sample.url
+                                    else { browser.message = "This sample is missing from the app."; return }
+                                    browser.open(url)
+                                }
                             }
                         }
+                    } else {
+                        VStack(spacing: 8) { ForEach(recent) { entry in RecentButton(entry: entry) { browser.open(entry.url) } } }
                     }
                 }
                 .frame(maxWidth: compact ? 482 : 682)
@@ -64,26 +73,52 @@ struct StartPage: View {
         }
     }
 
-    private func openFile(showShortcut: Bool) -> some View {
-        Button { browser.chooseFile() } label: {
+    private func entry(showShortcut: Bool) -> some View {
+        Button { Commands.run("go.location", in: browser) } label: {
             HStack(spacing: 14) {
-                Image(systemName: "folder").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.garnet)
-                Text("Open a local HTML file").font(.system(size: 16, weight: .medium))
+                Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.garnet)
+                Text("Search or enter an address").font(.system(size: 16, weight: .medium))
                     .lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
                 Spacer(minLength: 0)
                 if showShortcut {
-                    Text("⌘ O").font(.system(size: 13, weight: .medium))
+                    Text("⌘ L").font(.system(size: 13, weight: .medium))
                         .padding(.horizontal, 7).padding(.vertical, 4)
                         .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
                         .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 19).frame(maxWidth: 488).frame(height: 55)
-            .background(Color(hex: overOpen ? 0x24292E : 0x14171A), in: RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).stroke(overOpen ? Color.garnet : .white.opacity(0.3)))
+            .background(Color(hex: overEntry ? 0x24292E : 0x14171A), in: RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(overEntry ? Color.garnet : .white.opacity(0.3)))
             .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
         }
-        .buttonStyle(.plain).onHover { overOpen = $0 }
+        .buttonStyle(.plain).onHover { overEntry = $0 }
+        .task { recent = await browser.recentlyRead(3) }
+    }
+}
+
+private struct RecentButton: View {
+    let entry: HistoryEntry
+    let open: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 14) {
+                Text(entry.site.first.map { String($0).uppercased() } ?? "").font(.gothic(22)).foregroundStyle(Color.bone)
+                    .frame(width: 34, height: 34).background(Color(hex: 0x3A0F17), in: RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title.isEmpty ? entry.url.absoluteString : entry.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    Text("\(entry.site) · \(entry.date.formatted(.relative(presentation: .named)))").font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).frame(height: 54)
+            .background(Color(hex: hovered ? 0x24292E : 0x101316).opacity(0.94), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hovered ? Color.garnet : .white.opacity(0.16)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovered = $0 }
     }
 }
 
@@ -132,21 +167,59 @@ enum Sample: String, CaseIterable {
     }
 }
 
-// Keep the decoded background only while the start page is visible.
-private struct Backdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSImageView {
-        let view = NSImageView()
-        if let url = Bundle.main.url(forResource: "Pass", withExtension: "jpg") {
-            view.image = NSImage(contentsOf: url)
-            view.image?.cacheMode = .never
+/// The etching, decoded once off the main thread and scaled by the GPU. The system may drop it when memory is short.
+@MainActor enum Etching {
+    static let url = Bundle.main.url(forResource: "Pass", withExtension: "jpg")
+    static let size: CGSize = {
+        guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = facts[kCGImagePropertyPixelWidth] as? Double, let height = facts[kCGImagePropertyPixelHeight] as? Double else { return CGSize(width: 1, height: 1) }
+        return CGSize(width: width, height: height)
+    }()
+    private static let cache = NSCache<NSString, CGImage>()
+
+    static var decoded: CGImage? { cache.object(forKey: "etching") }
+
+    private static var release: Task<Void, Never>?
+
+    /// Frees the decoded picture, 16 MB, once start pages have been out of sight for a while.
+    static func scheduleRelease() {
+        guard release == nil, decoded != nil else { return }
+        release = Task {
+            defer { release = nil }
+            guard (try? await Task.sleep(for: .seconds(20))) != nil else { return }
+            cache.removeAllObjects()
         }
-        view.imageScaling = .scaleAxesIndependently
+    }
+
+    static func load() async -> CGImage? {
+        release?.cancel()
+        if let decoded { return decoded }
+        guard let url else { return nil }
+        let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        }.value
+        if let image { cache.setObject(image, forKey: "etching") }
+        return image
+    }
+}
+
+private struct Backdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.contentsGravity = .resize
+        view.layer?.backgroundColor = .black
+        // `load` also cancels a pending release.
+        view.layer?.contents = Etching.decoded
+        Task { [weak view] in view?.layer?.contents = await Etching.load() }
         return view
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSImageView, context: Context) -> CGSize? {
-        proposal.replacingUnspecifiedDimensions(by: nsView.image?.size ?? .zero)
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: Etching.size)
     }
 
-    func updateNSView(_ view: NSImageView, context: Context) {}
+    func updateNSView(_ view: NSView, context: Context) {}
 }

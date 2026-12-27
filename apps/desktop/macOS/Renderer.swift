@@ -22,27 +22,11 @@ struct Renderer: Sendable {
         return image
     }
 
-    func ask(_ source: Data, width: Int, provider: String, question: String, send: Bool) async throws -> String {
-        guard !question.utf8.contains(0), question.utf8.count <= 4096 else { throw Message("Invalid question.") }
-        let (model, key): (String, String) = switch provider {
-        case "chatgpt": ("OPENAI_MODEL", "OPENAI_API_KEY")
-        case "claude": ("CLAUDE_MODEL", "ANTHROPIC_API_KEY")
-        default: throw Message("Unknown provider.")
-        }
-        let variables = ["ICHOR_\(model)", "FLINT_\(model)"] + (send ? [key] : [])
-        let data = try await run(source, arguments: [send ? "send" : "preview", String(width), provider, question],
-                                 variables: variables)
-        guard let text = String(data: data, encoding: .utf8) else { throw Message("Invalid provider response.") }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func run(_ source: Data, arguments: [String], variables: [String] = []) async throws -> Data {
+    private func run(_ source: Data, arguments: [String]) async throws -> Data {
         guard source.count <= 65536 else { throw Message("Pages must be 64 KiB or smaller.") }
         let process = Process()
         let input = Pipe(), output = Pipe(), errors = Pipe()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.environment = ProcessInfo.processInfo.environment.filter { variables.contains($0.key) }
+        guard process.confine(executable, arguments: arguments) else { throw Message("The renderer is missing from the app.") }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors

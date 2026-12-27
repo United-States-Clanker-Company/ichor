@@ -16,6 +16,18 @@
     <dict>
         <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
     </dict>
+    <key>NSCameraUsageDescription</key><string>Websites you allow can use the camera.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Websites you allow can use the microphone.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Websites you allow can see your location.</string>
+    <key>NSLocationUsageDescription</key><string>Websites you allow can see your location.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>Web address</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
