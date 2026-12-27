@@ -120,6 +120,7 @@ struct BrowserView: View {
     private var tab: Tab { browser.selected }
     private var path: String {
         guard let url = tab.url else { return "ichor://start" }
+        if !url.isFileURL { return url.absoluteString }
         return Sample.allCases.first { $0.url == url }?.address ?? url.path
     }
 
@@ -141,6 +142,9 @@ struct BrowserView: View {
         .onChange(of: tab.revision, initial: true) {
             editing = false
             browser.address = path
+        }
+        .onChange(of: path) {
+            if !editing { browser.address = path }
         }
         .onChange(of: browser.focusRequest) {
             editing = true
@@ -192,7 +196,7 @@ struct BrowserView: View {
                                             Artwork(name: "Mark").scaledToFit().frame(width: 15, height: 19)
                                                 .accessibilityHidden(true)
                                         } else {
-                                            Image(systemName: "doc.text").foregroundStyle(Color.garnet)
+                                            Image(systemName: item.web == nil ? "doc.text" : "globe").foregroundStyle(Color.garnet)
                                         }
                                         Text(item.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
                                         Spacer(minLength: 0)
@@ -230,8 +234,12 @@ struct BrowserView: View {
             Tool("arrow.clockwise", "Reload") { tab.reload() }.disabled(tab.url == nil)
             Tool("house", "Start Page") { tab.visit(nil) }
             HStack(spacing: 9) {
-                Image(systemName: tab.url == nil ? "globe" : "doc.text").foregroundStyle(.secondary)
-                TextField("Enter a local path or file URL", text: $browser.address)
+                if tab.web?.loading == true {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: tab.url?.isFileURL == true ? "doc.text" : "globe").foregroundStyle(.secondary)
+                }
+                TextField("Enter a web address or local path", text: $browser.address)
                     .textFieldStyle(.plain)
                     .focused($editing)
                     .accessibilityLabel("Location")
@@ -268,7 +276,7 @@ struct BrowserView: View {
                 Button("Export PNG…") { browser.export() }.disabled(tab.frame == nil)
                 Button("Show in Finder") {
                     if let url = tab.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                }.disabled(tab.url == nil)
+                }.disabled(tab.url?.isFileURL != true)
             } label: {
                 Image(systemName: "ellipsis").frame(width: 28, height: 30).contentShape(Rectangle())
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.white)
@@ -283,15 +291,14 @@ struct BrowserView: View {
             StartPage(browser: browser)
         case .loading:
             ProgressView("Rendering \(tab.title)…")
-        case .failed(let error):
-            ContentUnavailableView {
-                Label("Couldn’t open \(tab.title)", systemImage: "doc.badge.ellipsis")
-            } description: {
-                Text(error).textSelection(.enabled).lineLimit(6)
-            } actions: {
-                Button("Try Again") { tab.reload() }
-                Button("Open Another File…") { browser.chooseFile() }
+        case .web(let web):
+            if let error = web.failure?.message {
+                failure(error, in: tab)
+            } else {
+                WebContent(view: web.view, zoom: tab.zoom).onAppear { web.start() }
             }
+        case .failed(let error):
+            failure(error, in: tab)
         case .ready(let frame):
             let scale = CGFloat(tab.zoom) / 100
             ScrollView([.vertical, .horizontal]) {
@@ -302,17 +309,35 @@ struct BrowserView: View {
             }.background(.white)
         }
     }
+
+    private func failure(_ error: String, in tab: Tab) -> some View {
+        ContentUnavailableView {
+            Label("Couldn’t open \(tab.title)", systemImage: tab.web == nil ? "doc.badge.ellipsis" : "wifi.exclamationmark")
+        } description: {
+            Text(error).textSelection(.enabled).lineLimit(6)
+        } actions: {
+            Button("Try Again") { tab.reload() }
+            if tab.web != nil {
+                Button("Open Location") { browser.focusRequest += 1 }
+            } else {
+                Button("Open Another File…") { browser.chooseFile() }
+            }
+        }
+    }
 }
 
 private extension ChatGPTSession {
     var toggleTitle: String { isPresented ? "Hide ChatGPT" : "Show ChatGPT" }
 }
 
-private struct ChatGPTWebView: NSViewRepresentable {
+private struct WebContent: NSViewRepresentable {
     let view: WKWebView
+    var zoom = 100
 
     func makeNSView(context: Context) -> WKWebView { view }
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    func updateNSView(_ view: WKWebView, context: Context) {
+        view.pageZoom = CGFloat(zoom) / 100
+    }
 }
 
 private struct ChatGPTMark: View {
@@ -338,7 +363,7 @@ private struct ChatGPTSidebar: View {
             .padding(.leading, 8).frame(height: 42)
             ZStack {
                 if let view = session.webView {
-                    ChatGPTWebView(view: view)
+                    WebContent(view: view)
                 }
                 if case .failed(let message) = session.status {
                     ContentUnavailableView {

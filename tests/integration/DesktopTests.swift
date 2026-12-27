@@ -1,4 +1,4 @@
-import AppKit
+import WebKit
 
 @main
 struct DesktopTests {
@@ -21,7 +21,81 @@ struct DesktopTests {
         print("Bundled artwork decoded and all ten app icon sizes found")
     }
 
+    @MainActor static func checkWeb(in browser: Browser, renderer: Renderer) async throws {
+        let tab = browser.selected
+        let file = tab.url
+        browser.address = " www.chat.com "
+        browser.submit()
+        precondition(tab.url?.absoluteString == "https://www.chat.com" && tab.title == "www.chat.com")
+        precondition(tab.web != nil && tab.frame == nil && !tab.canGoForward)
+        await tab.render(width: 320, using: renderer)
+        precondition(tab.web != nil && tab.frame == nil)
+        tab.back()
+        precondition(tab.url == file)
+
+        browser.address = "https://example.org/"
+        browser.submit()
+        precondition(tab.url?.absoluteString == "https://example.org/")
+        tab.back()
+        browser.address = "example.org:8443/path?q=one%20two#top"
+        browser.submit()
+        precondition(tab.url?.absoluteString == "https://example.org:8443/path?q=one%20two#top")
+        tab.back()
+
+        let site = CommandLine.arguments[2]
+        browser.address = site
+        browser.submit()
+        func waitFor(_ title: String, _ path: String) async throws {
+            guard let web = tab.web else { throw Message("Expected a web page") }
+            let deadline = ContinuousClock.now + .seconds(10)
+            while web.loading || tab.title != title || tab.url?.path != path {
+                if let failure = web.failure { throw Message(failure.message) }
+                guard ContinuousClock.now < deadline else { throw Message("Timed out waiting for " + title) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        tab.web?.start()
+        try await waitFor("First", "/first")
+        browser.open(file)
+        tab.back()
+        precondition(tab.canGoForward)
+        guard let web = tab.web else { fatalError("Web history lost") }
+        web.start()
+        try await waitFor("First", "/first")
+        _ = try await web.view.evaluateJavaScript("document.links[0].click(); true")
+        try await waitFor("Second", "/second")
+        precondition(!tab.canGoForward)
+        tab.back()
+        try await waitFor("First", "/first")
+        precondition(tab.canGoForward)
+        tab.forward()
+        try await waitFor("Second", "/second")
+        _ = try await web.view.evaluateJavaScript("document.title = 'Edited'")
+        try await waitFor("Edited", "/second")
+        tab.reload()
+        try await waitFor("Second", "/second")
+
+        _ = try await web.view.evaluateJavaScript("document.links[0].click(); true")
+        let deadline = ContinuousClock.now + .seconds(10)
+        while web.failure == nil {
+            guard ContinuousClock.now < deadline else { throw Message("Broken link did not fail") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(tab.url?.path == "/broken")
+        tab.back()
+        try await waitFor("Second", "/second")
+        tab.visit(nil)
+        tab.back()
+        precondition(tab.url?.absoluteString == site + "second")
+        tab.back()
+        precondition(tab.url?.absoluteString == site + "first")
+        tab.back()
+        precondition(tab.url == file)
+        print("Web addresses, redirects, links, reload and mixed history passed")
+    }
+
     @MainActor static func main() async throws {
+        _ = NSApplication.shared
         let url = URL(fileURLWithPath: CommandLine.arguments[1])
         guard let app = Bundle(url: url) else { fatalError("Missing desktop app") }
         checkArtwork(in: app)
@@ -53,12 +127,17 @@ struct DesktopTests {
         }
         print("ChatGPT sidebar starts offline and restricts top-level navigation")
 
-        for address in ["https://example.invalid", "file://remote.invalid/page.html"] {
+        for address in ["file://remote.invalid/page.html", "https://", "ftp://example.org",
+                        "javascript:alert(1)", "https://user@example.org", "bad address", "relative/file.html",
+                        "../file.html", "example.org:65536", "https://bad..host"] {
             browser.address = address
             browser.submit()
             precondition(browser.message != nil && tab.url == nil && !tab.canGoBack)
             browser.message = nil
         }
+        browser.open(URL(string: "file://remote.invalid/file.html"))
+        precondition(browser.message != nil && tab.url == nil && !tab.canGoBack)
+        browser.message = nil
         browser.address = page.absoluteString
         browser.submit()
         precondition(tab.url?.path == page.path)
@@ -111,6 +190,7 @@ struct DesktopTests {
         active.back()
         await active.render(width: 200, using: renderer)
         precondition(active.frame?.page.url == page && active.frame?.image.width == 200)
+        try await checkWeb(in: browser, renderer: renderer)
         precondition(browser.chatGPT.webView == nil)
         print("Desktop navigation, rendering, snapshots, both previews and error recovery passed")
     }

@@ -2,7 +2,7 @@
 
 **Decision.** Build the web engine in Blood, beginning with a deterministic CPU renderer. Keep a single owner for the live web document. Let a separate compositor present complete revisions while the owner works on the next one. Cache layout in local coordinates so moving a paragraph can cost less than measuring it again.
 
-**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The macOS app and CLI support [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. The process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
+**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The macOS app and CLI support [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. The desktop app uses WebKit for remote websites. The Bloodletter process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
 
 ## 1. What the engine owns
 
@@ -32,7 +32,9 @@ The broker owns the mapping from a frame to its live document and permitted proc
 
 ### Current macOS host
 
-The [SwiftUI window](../apps/desktop/macOS/Ichor.swift) owns tabs and local navigation. Each [tab](../apps/desktop/macOS/Browser.swift) keeps a history cursor and a snapshot of its loaded file. Navigation and reload create a fresh revision. Width changes rerender the snapshot. A cancelled render or a result from a previous revision cannot replace the current frame.
+The [SwiftUI window](../apps/desktop/macOS/Ichor.swift) owns tabs and navigation. Each [tab](../apps/desktop/macOS/Browser.swift) keeps a history cursor. For local files it keeps a snapshot and creates a fresh revision on navigation and reload. Width changes rerender the snapshot. A cancelled render or a result from a previous revision cannot replace the current frame.
+
+HTTP and HTTPS addresses open in a [WebKit view](../apps/desktop/macOS/WebPage.swift) in the active tab. WebKit handles links, redirects and in-page history. When the tab leaves that view, Ichor saves the URLs in its history and releases the view. Web tabs share a nonpersistent data store separate from the sidebar. Remote content never enters Bloodletter or the page question plugins.
 
 The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a bounded document on stdin to the [Blood helper](../apps/desktop/main.blood). The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This process boundary provides no OS sandbox. Open only trusted files.
 
@@ -158,7 +160,7 @@ At 120 Hz, successive display opportunities are about 8.33 ms apart. Measure inp
 
 ## 6. Security and failure containment
 
-**Restrict this prototype to trusted local documents.** Page loading and rendering remain offline. The host alone can dispatch a question to an explicitly selected provider through the system TLS client. Blood's [security notice](https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md) describes ownership checker gaps and unaudited cryptography. Treat a compromised renderer as part of the threat model. Native ownership checks and typed effects are useful engineering tools, but the operating system must enforce isolation.
+**Restrict Bloodletter to trusted local documents.** Its page loading and rendering remain offline. The host alone can dispatch a question to an explicitly selected provider through the system TLS client. Blood's [security notice](https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md) describes ownership checker gaps and unaudited cryptography. Treat a compromised renderer as part of the threat model. Native ownership checks and typed effects are useful engineering tools, but the operating system must enforce isolation.
 
 - Start renderers under a deny-by-default OS sandbox, with broker-created IPC handles and no ambient filesystem, device or network authority. Separate the browser's UI from content surfaces. Never trust a renderer's claimed origin, user activation or permission grant.
 - Have the network service use maintained system TLS and certificate validation. Partition cookies, caches and storage according to top-level site and origin policy. Block prohibited response bytes before IPC. Enforce quotas, bounded redirects, cancellation and decoded size limits.

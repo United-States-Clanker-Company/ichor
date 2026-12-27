@@ -1,6 +1,6 @@
 # Ichor
 
-Ichor is a native macOS browser for trusted local HTML files. **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood), renders pages offline.
+Ichor is a native macOS browser. It opens websites with WebKit and renders trusted local HTML files offline with **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood).
 
 **[Run on macOS](#run-the-desktop-app)** · [Use the CLI](#run-the-headless-cli) · [Explore Bloodletter](docs/DESIGN.md)
 
@@ -17,19 +17,21 @@ open .build/Ichor.app
 
 The build signs a local app bundle with Bloodletter and three sample pages. Open **Blue Orbit** from the Etching start page to try scrolling and zooming, or drop a trusted HTML file onto the window. Press **⇧⌘G** to open the [ChatGPT sidebar](#chatgpt-sidebar) beside the page.
 
-Ichor accepts absolute paths, paths beginning with `~/` and local `file:` URLs. Bloodletter supports a [small subset of HTML and CSS](#fixture-language). Pages can contain up to 64 KiB of source and render up to 8,192 pixels tall. General web browsing and JavaScript are still planned.
+Press **⌘L**, type `www.chat.com` and press Return. Bare domains use HTTPS. You can also paste a full `https://` or `http://` address. Web tabs share a temporary browsing session that ends when you quit Ichor. The ChatGPT sidebar has a separate session.
+
+For local files, enter an absolute path, a path beginning with `~/` or a local `file:` URL. Bloodletter supports a [small subset of HTML and CSS](#fixture-language). Local pages can contain up to 64 KiB of source and render up to 8,192 pixels tall. PNG export and Ask About Page work only on local pages.
 
 | Action | Shortcut |
 |---|---|
 | Open file or focus location | ⌘O or ⌘L |
 | New tab or close tab | ⌘T or ⌘W |
 | Back or forward | ⌘[ or ⌘] |
-| Reload from disk | ⌘R |
+| Reload the page | ⌘R |
 | Export the full rendered page as PNG | ⌘S |
 | Show or hide ChatGPT | ⇧⌘G |
 | Ask about the page | ⇧⌘K |
 
-Use the View menu to zoom. Resizing and zooming reflow the loaded snapshot. Reload to see changes on disk. The PNG contains the full page at its current layout width, up to 4,096 pixels.
+Use the View menu to zoom. For local files, resizing and zooming reflow the loaded snapshot. Reload to see changes on disk. The PNG contains the full page at its current layout width, up to 4,096 pixels.
 
 ### ChatGPT sidebar
 
@@ -37,7 +39,7 @@ Click the ChatGPT icon next to the sparkles or press **⇧⌘G** on any tab, inc
 
 Drag the divider to resize the pane. The house and reload buttons in its header control ChatGPT. Closing the pane hides it. Reopen it to resume the same conversation, even after switching tabs. To sign out, use ChatGPT’s account menu.
 
-Ichor connects to ChatGPT when you first open the pane. It never attaches your local page automatically. To ask about a page snapshot, use the separate **Ask About Page** command.
+The sidebar connects to ChatGPT when you first open the pane. It never attaches your local page automatically. To ask about a page snapshot, use the separate **Ask About Page** command.
 
 ### Ask About Page
 
@@ -126,7 +128,7 @@ Each package has its own manifest and version. The root workspace resolves local
 | Directory | Responsibility |
 |---|---|
 | [apps/ichor](apps/ichor) | Browser logic for provider selection, question validation and preview or send |
-| [apps/desktop](apps/desktop) | SwiftUI window and Blood helper for local rendering and page questions |
+| [apps/desktop](apps/desktop) | SwiftUI window, WebKit browsing and Blood helper for local rendering and page questions |
 | [apps/headless](apps/headless) | CLI entry point, file I/O, streaming PPM export and diagnostics |
 | [engine/bloodletter](engine/bloodletter) | HTML parser, DOM, CSS, layout, paint, viewport text and rasterization |
 | [plugins/chatgpt](plugins/chatgpt) and [plugins/claude](plugins/claude) | Provider endpoints, credentials, request formats and reply parsing |
@@ -138,7 +140,7 @@ Each package has its own manifest and version. The root workspace resolves local
 
 ## Verification
 
-On macOS, run `tools/check-desktop.sh` to build and verify the signed bundle, render its examples and test navigation, snapshots, error recovery, sidebar link handling and both offline previews. The tests run without contacting ChatGPT.
+On macOS with Python 3, run `tools/check-desktop.sh` to build and verify the signed bundle, render its examples and test navigation, snapshots, error recovery, sidebar link handling and both offline previews. Web navigation tests use a loopback server and never contact ChatGPT.
 
 Run `tools/check.sh` with Blood, Python 3 and unzip on your PATH. It checks and tests the workspace, builds the CLI and tests Bloodletter in isolation. It also compares pixels, diagnostics, a three-frame stream and both preview bodies against the [pre-migration CLI](tests/visual/baselines/Flint-0.3.0.zip). The plugin integration test uses loopback only.
 
