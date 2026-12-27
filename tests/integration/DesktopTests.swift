@@ -1,9 +1,26 @@
-import Foundation
+import AppKit
 
 @main
 struct DesktopTests {
+    @MainActor static func checkArtwork(in app: Bundle) {
+        for name in ["Mark", "Wordmark", "Pass", "field", "solar", "orbit", "ChatGPT"] {
+            guard let image = app.image(forResource: name),
+                  image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil
+            else { fatalError("Cannot load bundled artwork \(name)") }
+        }
+        guard let name = app.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+              let icon = app.image(forResource: name)
+        else { fatalError("Missing app icon") }
+        let sizes = icon.representations.filter { $0.pixelsWide == $0.pixelsHigh }.map(\.pixelsWide)
+        precondition(sizes.sorted() == [16, 32, 32, 64, 128, 256, 256, 512, 512, 1024])
+        print("Bundled artwork decoded and all ten app icon sizes found")
+    }
+
     @MainActor static func main() async throws {
-        let renderer = Renderer(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let url = URL(fileURLWithPath: CommandLine.arguments[1])
+        guard let app = Bundle(url: url) else { fatalError("Missing desktop app") }
+        checkArtwork(in: app)
+        let renderer = Renderer(executable: url.appending(path: "Contents/MacOS/Bloodletter"))
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

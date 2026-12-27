@@ -11,13 +11,16 @@ bundle="$work/Ichor.app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources/Examples"
 cp "$native/Info.plist" "$bundle/Info.plist"
 cp "$native/Artwork/ChatGPT.png" "$bundle/Resources/"
+cp "$native"/Artwork/Etching/* "$bundle/Resources/"
 cp examples/*.html "$bundle/Resources/Examples/"
-(
-    cd "$work"
-    xcrun swift "$root/$native/Artwork/Icon.swift"
-    iconutil -c icns Ichor.iconset
-    cp Ichor.icns Mark.png "$bundle/Resources/"
-)
+icons="$work/Ichor.iconset"
+mkdir "$icons"
+for size in 16 32 128 256 512; do
+    base="$icons/icon_${size}x${size}"
+    sips -Z "$size" "$native/Artwork/Ichor.png" --out "$base.png" >/dev/null
+    sips -Z "$((size * 2))" "$native/Artwork/Ichor.png" --out "$base@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$bundle/Resources/Ichor.icns"
 blood build desktop.main --opt 3 -o "$bundle/MacOS/Bloodletter"
 xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O \
     "$native"/*.swift -o "$bundle/MacOS/Ichor"

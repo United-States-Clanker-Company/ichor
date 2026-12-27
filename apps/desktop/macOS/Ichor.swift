@@ -65,13 +65,12 @@ private struct ZoomCommands: View {
     }
 }
 
-struct BrandMark: View {
-    private static let image = Bundle.main.url(forResource: "Mark", withExtension: "png")
-        .flatMap { NSImage(contentsOf: $0) }
+struct Artwork: View {
+    let name: String
 
     var body: some View {
-        if let image = Self.image {
-            Image(nsImage: image).resizable().scaledToFit().accessibilityHidden(true)
+        if let image = Bundle.main.image(forResource: name) {
+            Image(nsImage: image).resizable()
         }
     }
 }
@@ -81,8 +80,9 @@ extension Color {
         self.init(red: Double(hex >> 16) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
     }
 
-    static let chrome = Color(hex: 0x222126)
-    static let rose = Color(hex: 0xff5267)
+    static let ink = Color(hex: 0x06090C)
+    static let chrome = Color(hex: 0x111519)
+    static let garnet = Color(hex: 0xFF354C)
 }
 
 private struct Tool: View {
@@ -137,7 +137,7 @@ struct BrowserView: View {
         }
         .background(Color.chrome)
         .ignoresSafeArea(.container, edges: .top)
-        .tint(.rose)
+        .tint(.garnet)
         .onChange(of: tab.revision, initial: true) {
             editing = false
             browser.address = path
@@ -166,7 +166,7 @@ struct BrowserView: View {
         .simultaneousGesture(TapGesture().onEnded { editing = false })
         .overlay {
             if dropping {
-                RoundedRectangle(cornerRadius: 16).stroke(Color.rose, lineWidth: 3).padding(8)
+                RoundedRectangle(cornerRadius: 16).stroke(Color.garnet, lineWidth: 3).padding(8)
                     .allowsHitTesting(false)
             }
         }
@@ -189,9 +189,10 @@ struct BrowserView: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         if item.url == nil {
-                                            BrandMark().frame(width: 15, height: 16)
+                                            Artwork(name: "Mark").scaledToFit().frame(width: 15, height: 19)
+                                                .accessibilityHidden(true)
                                         } else {
-                                            Image(systemName: "doc.text").foregroundStyle(Color.rose)
+                                            Image(systemName: "doc.text").foregroundStyle(Color.garnet)
                                         }
                                         Text(item.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
                                         Spacer(minLength: 0)
@@ -205,6 +206,12 @@ struct BrowserView: View {
                             .padding(.trailing, 4).frame(width: 202)
                             .foregroundStyle(.white.opacity(item === tab ? 0.95 : 0.63))
                             .background(item === tab ? Color.chrome : .clear, in: UnevenRoundedRectangle(topLeadingRadius: 11, topTrailingRadius: 11))
+                            .overlay(alignment: .bottom) {
+                                if item === tab {
+                                    LinearGradient(colors: [.garnet, .garnet, .clear], startPoint: .leading, endPoint: .trailing)
+                                        .frame(height: 1.5).padding(.horizontal, 9).allowsHitTesting(false)
+                                }
+                            }
                             .id(item.id)
                         }
                         Tool("plus", "New Tab") { browser.newTab() }
@@ -213,13 +220,13 @@ struct BrowserView: View {
             }
         }
         .padding(.leading, 88).padding(.trailing, 10).padding(.top, 7)
-        .background(Color(hex: 0x141418))
+        .background(Color.ink)
     }
 
     private var toolbar: some View {
         HStack(spacing: 5) {
-            Tool("chevron.left", "Back") { tab.back() }.disabled(!tab.canGoBack)
-            Tool("chevron.right", "Forward") { tab.forward() }.disabled(!tab.canGoForward)
+            Tool("arrow.left", "Back") { tab.back() }.disabled(!tab.canGoBack)
+            Tool("arrow.right", "Forward") { tab.forward() }.disabled(!tab.canGoForward)
             Tool("arrow.clockwise", "Reload") { tab.reload() }.disabled(tab.url == nil)
             Tool("house", "Start Page") { tab.visit(nil) }
             HStack(spacing: 9) {
@@ -240,8 +247,8 @@ struct BrowserView: View {
                 }
             }
             .padding(.horizontal, 13).frame(height: 33)
-            .background(Color(hex: 0x141418), in: Capsule())
-            .overlay(Capsule().stroke(editing ? Color.rose : .white.opacity(0.07), lineWidth: 1))
+            .background(Color.ink, in: Capsule())
+            .overlay(Capsule().stroke(editing ? Color.garnet : .white.opacity(0.13), lineWidth: 1))
             .padding(.horizontal, 9)
             Tool("folder", "Open File") { browser.chooseFile() }
             Tool("sparkles", "Ask About Page") { browser.assistant = tab.frame }.disabled(tab.frame == nil)
@@ -264,7 +271,8 @@ struct BrowserView: View {
                 }.disabled(tab.url == nil)
             } label: {
                 Image(systemName: "ellipsis").frame(width: 28, height: 30).contentShape(Rectangle())
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Page Options").accessibilityLabel("Page Options")
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.white)
+                .fixedSize().help("Page Options").accessibilityLabel("Page Options")
         }
         .padding(.horizontal, 13).frame(height: 53)
     }
@@ -308,13 +316,8 @@ private struct ChatGPTWebView: NSViewRepresentable {
 }
 
 private struct ChatGPTMark: View {
-    private static let image = Bundle.main.url(forResource: "ChatGPT", withExtension: "png")
-        .flatMap { NSImage(contentsOf: $0) }
-
     var body: some View {
-        if let image = Self.image {
-            Image(nsImage: image).resizable().frame(width: 19, height: 19).accessibilityHidden(true)
-        }
+        Artwork(name: "ChatGPT").frame(width: 19, height: 19).accessibilityHidden(true)
     }
 }
 
@@ -346,7 +349,7 @@ private struct ChatGPTSidebar: View {
                         Button("Try Again", action: session.reload)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(hex: 0x141418))
+                    .background(Color.ink)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
