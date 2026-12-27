@@ -142,6 +142,17 @@ Each package has its own manifest and version. The root workspace resolves local
 
 On macOS with Python 3, run `tools/check-desktop.sh` to build and verify the signed bundle, render its examples and test navigation, snapshots, error recovery, sidebar link handling and both offline previews. Web navigation tests use a loopback server and never contact ChatGPT.
 
+For a separate [desktop browsing comparison](tools/compare-web.py), build the app first, then run the following on macOS. Use a baseline with the same Swift source files and bundled resources.
+
+```sh
+mkdir -p .perf
+python3 tools/compare-web.py f56c571 > .perf/web.jsonl
+```
+
+The runner opens seven alternating pairs of release builds using the baseline and working tree Swift sources. Each window submits 11 distinct addresses to a loopback site with a 40 ms response delay and caching disabled. The [trial](tools/WebTrial.swift) times address submission through layout and a verified JavaScript button click. `cold_ms` covers the first page in a fresh app. `repeat_ms` is the median for the next ten pages on that site. Each row includes the request wait time in milliseconds.
+
+Sum the process footprints in `idle`, `first` and `last` for the total MiB at the start page, after the first website loads and after the last navigation. Each snapshot follows a 500 ms pause. These measurements include Ichor and its WebKit helpers. They do not measure peak memory, screen presentation time or the public internet.
+
 Run `tools/check.sh` with Blood, Python 3 and unzip on your PATH. It checks and tests the workspace, builds the CLI and tests Bloodletter in isolation. It also compares pixels, diagnostics, a three-frame stream and both preview bodies against the [pre-migration CLI](tests/visual/baselines/Flint-0.3.0.zip). The plugin integration test uses loopback only.
 
 The same command enforces the [performance budgets](docs/PERFORMANCE.md#regression-checks) and writes `.perf/benchmark.json`. To run just the release comparison, use `python3 tools/compare.py --check > report.json`. The 100× targets cover time per single-letter edit and new heap bytes per edit for both retained workloads. Peak process memory and full export time are reported separately.

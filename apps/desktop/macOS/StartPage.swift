@@ -51,7 +51,7 @@ struct StartPage: View {
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
             }
             .background {
-                Artwork(name: "Pass").scaledToFill()
+                Backdrop().scaledToFill()
                     .frame(width: area.size.width, height: area.size.height, alignment: .top)
                     .clipped()
                     .overlay {
@@ -130,4 +130,23 @@ enum Sample: String, CaseIterable {
         case .orbit: "Blue Orbit"
         }
     }
+}
+
+// Keep the decoded background only while the start page is visible.
+private struct Backdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSImageView {
+        let view = NSImageView()
+        if let url = Bundle.main.url(forResource: "Pass", withExtension: "jpg") {
+            view.image = NSImage(contentsOf: url)
+            view.image?.cacheMode = .never
+        }
+        view.imageScaling = .scaleAxesIndependently
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSImageView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: nsView.image?.size ?? .zero)
+    }
+
+    func updateNSView(_ view: NSImageView, context: Context) {}
 }

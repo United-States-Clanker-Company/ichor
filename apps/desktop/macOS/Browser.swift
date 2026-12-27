@@ -85,6 +85,11 @@ struct Frame: Identifiable {
 
     func visit(_ target: URL?) {
         if url == target { reload(); return }
+        if let web, let target, target.isWebAddress, !web.loading,
+           web.failure == nil, web.view.backForwardList.currentItem != nil {
+            web.view.load(URLRequest(url: target))
+            return
+        }
         saveWebHistory()
         history.removeSubrange((position + 1)...)
         history.append(target)

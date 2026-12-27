@@ -84,6 +84,13 @@ struct DesktopTests {
         precondition(tab.url?.path == "/broken")
         tab.back()
         try await waitFor("Second", "/second")
+
+        browser.address = site + "first"
+        browser.submit()
+        try await waitFor("First", "/first")
+        _ = try await web.view.evaluateJavaScript("history.back(); true")
+        try await waitFor("Second", "/second")
+        precondition(tab.canGoForward)
         tab.visit(nil)
         tab.back()
         precondition(tab.url?.absoluteString == site + "second")
