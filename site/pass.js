@@ -2,7 +2,6 @@
 (() => {
   const width = 2336, height = 940;
   const canvas = document.querySelector(".pass canvas");
-  const button = document.querySelector(".motion");
   const motion = matchMedia("(min-width: 900px) and (min-aspect-ratio: 1/1) and (hover: hover) and (prefers-reduced-motion: no-preference)");
   const tau = 2 * Math.PI;
   const {sin, cos} = Math;
@@ -241,7 +240,7 @@
     ctx.restore();
   }
 
-  let paint, frame, last, elapsed = 0, paused = false;
+  let paint, frame, last, elapsed = 0;
   function animate(now) {
     frame = requestAnimationFrame(animate);
     if (last && now - last < 1000 / 30 - 1) return;
@@ -253,12 +252,8 @@
   function playback() {
     cancelAnimationFrame(frame);
     last = 0;
-    const active = motion.matches && !!paint;
-    canvas.hidden = button.hidden = !active;
-    button.title = paused ? "Play animation" : "Pause animation";
-    button.setAttribute("aria-label", button.title);
-    button.querySelector("path").setAttribute("d", paused ? "M4 2L14 8L4 14Z" : "M4 2H7V14H4ZM9 2H12V14H9Z");
-    if (active && !paused && !document.hidden) frame = requestAnimationFrame(animate);
+    canvas.hidden = !motion.matches || !paint;
+    if (!canvas.hidden && !document.hidden) frame = requestAnimationFrame(animate);
   }
 
   const image = new Image();
@@ -287,7 +282,6 @@
     if (motion.matches && !paint) image.src = "Pass.jpg";
     playback();
   }
-  button.addEventListener("click", () => { paused = !paused; playback(); });
   document.addEventListener("visibilitychange", playback);
   motion.addEventListener("change", update);
   update();
