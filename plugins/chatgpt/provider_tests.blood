@@ -2,9 +2,19 @@ namespace chatgpt
 
 test "ChatGPT collects assistant text and ignores reasoning blocks" {
     let raw = r#"{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"A"},{"type":"output_text","text":"B"}]}]}"#
-    assert reply(raw)? == "A\nB"
-    let broken = try reply("${raw}garbage")
+    assert read(raw)?.answer()? == "A\nB"
+    let broken = try read("${raw}garbage")
     assert broken.is_err()
-    let refused = try reply("{\"status\":\"incomplete\",\"output\":[]}")
+    let refused = try { read("{\"status\":\"incomplete\",\"output\":[]}")?.answer()? }
     assert refused.is_err()
+}
+
+test "ChatGPT reports usage and keeps partial or declined replies apart from answers" {
+    let raw = r#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"model":"m","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"A"}]}],"usage":{"input_tokens":7,"input_tokens_details":{"cached_tokens":2},"output_tokens":5}}"#
+    let cut = read(raw)?
+    assert cut.outcome == .Truncated && cut.text == "A" && cut.input_tokens == 7 && cut.cached_tokens == 2 && cut.output_tokens == 5
+    let declined = read(raw.replace("max_output_tokens", "content_filter"))?
+    assert declined.outcome == .Declined
+    let refused = read(raw.replace("incomplete", "completed").replace("completed_details", "d").replace("output_text", "refusal"))?
+    assert refused.outcome == .Declined
 }

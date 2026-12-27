@@ -33,3 +33,13 @@ test "invalid modes, extra arguments and oversized frames fail closed" {
         assert bad.is_err() && extra.is_err() && tall.is_none() && wide.is_none()
     }
 }
+
+test "context commands take their own arguments and limits" {
+    let compose = action(["compose", "claude"])?
+    let deliver = action(["deliver", "chatgpt", "00"])?
+    assert compose is .Compose { provider: .Claude } && deliver is .Deliver { provider: .ChatGPT }
+    assert input_limit(compose) == 1048576 && input_limit(deliver) == 4194304 && input_limit(.Render) == 65536
+    let extra = try action(["compose", "claude", "x"])
+    let missing = try action(["deliver", "claude"])
+    assert extra.is_err() && missing.is_err()
+}

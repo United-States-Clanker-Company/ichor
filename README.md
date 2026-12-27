@@ -74,7 +74,7 @@ blood build headless.main --opt 3 -o ichor
 
 | Plugin | Required environment variable for live requests | Default model | Optional override |
 |---|---|---|---|
-| `chatgpt` | `OPENAI_API_KEY` | [gpt-5-mini](https://developers.openai.com/api/docs/models/gpt-5-mini) | `ICHOR_OPENAI_MODEL` |
+| `chatgpt` | `OPENAI_API_KEY` | [gpt-6.1-terra](https://developers.openai.com/api/docs/models) | `ICHOR_OPENAI_MODEL` |
 | `claude` | `ANTHROPIC_API_KEY` | [claude-haiku-5-5](https://platform.claude.com/docs/en/models/overview) | `ICHOR_CLAUDE_MODEL` |
 
 Existing `FLINT_OPENAI_MODEL` and `FLINT_CLAUDE_MODEL` values still work when the corresponding Ichor variable is empty or unset.

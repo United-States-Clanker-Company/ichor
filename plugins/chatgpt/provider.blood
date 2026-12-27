@@ -7,32 +7,72 @@ priv struct ResponsesBody {
     model: str, instructions: str, input: str, store: bool = false, max_output_tokens: u64 = 2048
 }
 
-pub fn request(policy: str, prompt: str) -> str needs { std.sys.Env } {
-    let model = std.sys.Env.var_non_empty("ICHOR_OPENAI_MODEL") ?? std.sys.Env.var_non_empty("FLINT_OPENAI_MODEL") ?? "gpt-5-mini"
-    std.json.encode(ResponsesBody { model: model.clone(), instructions: policy.clone(), input: prompt.clone() })
+@derive(std.Json)
+priv struct Format {
+    r#type: str = "json_schema", name: str = "reply", strict: bool = true,
+    @std.Json(raw) schema: str
+}
+@derive(std.Json)
+priv struct Text { format: Format }
+
+// Reasoning counts toward the output limit, so long tasks need more room than one short answer.
+@derive(std.Json)
+priv struct ContextBody {
+    model: str, instructions: str, input: str, store: bool = false, max_output_tokens: u64 = 25000,
+    @std.Json(omit_empty) text: Option<Text>
 }
 
-fn reply(raw: str) -> str fails { networking.Invalid } {
+priv fn default_model() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("ICHOR_OPENAI_MODEL") ?? std.sys.Env.var_non_empty("FLINT_OPENAI_MODEL") ?? "gpt-6.1-terra"
+}
+
+pub fn request(policy: str, prompt: str) -> str needs { std.sys.Env } {
+    std.json.encode(ResponsesBody { model: default_model(), instructions: policy.clone(), input: prompt.clone() })
+}
+
+pub fn compose(d: networking.Draft) -> str needs { std.sys.Env } {
+    let text = if d.schema.is_empty() { Option<Text>.None } else { Option<Text>.Some(Text { format: Format { schema: d.schema.clone() } }) }
+    std.json.encode(ContextBody { model: if d.model.is_empty() { default_model() } else { d.model.clone() },
+        instructions: d.policy.clone(), input: d.prompt.clone(), text })
+}
+
+fn read(raw: str) -> networking.Reply fails { networking.Invalid } {
     try {
         let root = networking.response(raw)?
-        let text = ""
-        if root.field("status")?.as_str()? != "completed" {
-            fail networking.Invalid { reason: "OpenAI did not complete the response" }
+        let outcome = match root.field("status")?.as_str()? {
+            "completed" => networking.Outcome.Complete,
+            "incomplete" => networking.Outcome.Truncated,
+            _ => fail networking.Invalid { reason: "OpenAI did not complete the response" }
         }
+        let text = ""
         let items = root.field("output")?
         while items.next_elem()? is .Some(item) {
             if item.field("type")?.as_str()? == "message" && item.field("role")?.as_str()? == "assistant" {
-                networking.read_blocks(item.field("content")?, "output_text", mut text)?
+                if networking.read_blocks(item.field("content")?, "output_text", mut text)? { outcome = .Declined }
             }
         }
-        networking.checked_text(move text)?
+        if root.opt_field("incomplete_details")? is .Some(d) {
+            if d.kind()? == .Object && d.str_or("reason", "")? == "content_filter" { outcome = .Declined }
+        }
+        let usage = root.opt_field("usage")?
+        let details = if usage is .Some(u) { u.opt_field("input_tokens_details")? } else { Option<std.json.Cursor>.None }
+        networking.Reply { outcome, text, model: root.str_or("model", "")?,
+            input_tokens: networking.count(usage, "input_tokens")?, output_tokens: networking.count(usage, "output_tokens")?,
+            cached_tokens: networking.count(details, "cached_tokens")? }
     } catch {
         std.json.Bad { .. } => fail networking.Invalid { reason: "unexpected provider response" }
         _ => ?
     }
 }
 
+priv fn post(body: str, seconds: u64) -> networking.Reply needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
+    read(networking.post("https://api.openai.com/v1/responses", key_name(), body, .None, seconds)?)?
+}
+
 pub fn send(body: str) -> str needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
-    let raw = networking.post("https://api.openai.com/v1/responses", key_name(), body, .None)?
-    reply(raw)?
+    post(body, 90)?.answer()?
+}
+
+pub fn deliver(body: str) -> networking.Reply needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
+    post(body, 300)?
 }

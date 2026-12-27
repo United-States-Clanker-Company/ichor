@@ -26,7 +26,8 @@ python3 tests/visual/compare_pixels.py "$old" "$new"
 for binary in "$old" "$new"; do
     "$binary" --frames examples/field.html 12 'A train' 12 'B train' > "$binary.ppm"
     for provider in chatgpt claude; do
-        env -i "$binary" --ask "$provider" examples/field.html 'Where did the light disappear?' --preview > "$binary.$provider"
+        # The old build names a model its provider has retired. Everything else must match.
+        env -i FLINT_OPENAI_MODEL=gpt-6.1-terra "$binary" --ask "$provider" examples/field.html 'Where did the light disappear?' --preview > "$binary.$provider"
     done
 done
 for suffix in ppm chatgpt claude; do

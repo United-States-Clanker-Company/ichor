@@ -31,7 +31,7 @@ class Mock(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def build(root, work, server):
+def build(root, work, server, target="headless.main", output="ichor"):
     copyfile(root / "workspace.blood", work / "workspace.blood")
     for folder in ("apps", "engine", "packages", "plugins", "benchmarks"):
         copytree(root / folder, work / folder, ignore=ignore_patterns(".blood", "*.zip"))
@@ -51,7 +51,7 @@ def build(root, work, server):
         if not path.name.endswith("_tests.blood") and "://" in path.read_text().replace(origin + "/", ""):
             raise RuntimeError(f"Unverified origin in {path}")
     blood = which("blood") or Path.home() / ".blood/bin/blood"
-    run([blood, "build", "headless.main", "--opt", "3", "-o", "ichor"], cwd=work, check=True)
+    run([blood, "build", target, "--opt", "3", "-o", output], cwd=work, check=True)
 
 
 def exercise(work, server, name):

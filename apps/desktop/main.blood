@@ -1,11 +1,17 @@
 namespace desktop
 
-// A single snapshot on stdin supplies both the pixels and the assistant excerpt.
+// Render, preview and send read one page on stdin, so the pixels and the excerpt share a snapshot.
+// Compose reads selected passages. Deliver reads the exact bytes compose returned.
 @derive(Copy)
-priv enum Action { Render, Ask { provider: ichor.Plugin, mode: ichor.Delivery } }
+priv enum Action {
+    Render, Ask { provider: ichor.Plugin, mode: ichor.Delivery }
+    Compose { provider: ichor.Plugin }, Deliver { provider: ichor.Plugin }
+}
 
 priv fn action(args: [str]) -> Action fails { ichor.Invalid } {
     if args.len() == 2 && args[0] == "render" { return .Render }
+    if args.len() == 2 && args[0] == "compose" { return .Compose { provider: ichor.plugin(args[1])? } }
+    if args.len() == 3 && args[0] == "deliver" { return .Deliver { provider: ichor.plugin(args[1])? } }
     if args.len() == 4 {
         let mode = match args[0] {
             "preview" => ichor.Delivery.Preview,
@@ -14,29 +20,47 @@ priv fn action(args: [str]) -> Action fails { ichor.Invalid } {
         }
         return .Ask { provider: ichor.plugin(args[2])?, mode }
     }
-    fail ichor.Invalid { reason: "expected render WIDTH or preview|send WIDTH PROVIDER QUESTION" }
+    fail ichor.Invalid { reason: "expected render WIDTH, preview|send WIDTH PROVIDER QUESTION, compose PROVIDER or deliver PROVIDER DIGEST" }
 }
 
-priv fn respond(args: [str], html: str) -> Vec<u8>
-    needs { std.sys.Env, std.sys.Process } fails { ichor.Invalid, bloodletter.Invalid } {
-    let command = action(args)?
-    let width = std.num.parse_i64(args[1]) ?? 0
+priv fn input_limit(a: Action) -> u64 {
+    match a { .Compose { .. } => ichor.CONTEXT_LIMIT, .Deliver { .. } => ichor.BODY_LIMIT, _ => 65536 }
+}
+
+priv struct Laid { page: bloodletter.Page, width: i64, height: i64 }
+
+priv fn lay_out(columns: str, html: str) -> Laid fails { ichor.Invalid, bloodletter.Invalid } {
+    let width = std.num.parse_i64(columns) ?? 0
     if width < 1 || width > 4096 { fail ichor.Invalid { reason: "expected a width of 1 to 4096 pixels" } }
     let page = bloodletter.load_page(html)?
     let work = bloodletter.Work {}
     let height = std.num.max(1, bloodletter.measure_page(mut page, width, true, mut work))
     if height > 8192 { fail ichor.Invalid { reason: "page exceeds 8192 pixels in height" } }
-    match command {
-        .Render => bloodletter.rasterize(bloodletter.display_list(page, height), width, height),
-        .Ask { provider, mode } => std.bytes.of_str(provider.ask_page(page, width, height, args[3], mode)?)
+    Laid { page, width, height }
+}
+
+priv fn respond(args: [str], input: str) -> Vec<u8>
+    needs { std.sys.Env, std.sys.Process } fails { ichor.Invalid, bloodletter.Invalid } {
+    match action(args)? {
+        .Render => {
+            let l = lay_out(args[1], input)?
+            bloodletter.rasterize(bloodletter.display_list(l.page, l.height), l.width, l.height)
+        }
+        .Ask { provider, mode } => {
+            let l = lay_out(args[1], input)?
+            std.bytes.of_str(provider.ask_page(l.page, l.width, l.height, args[3], mode)?)
+        }
+        .Compose { provider } => std.bytes.of_str(provider.compose(input)?),
+        .Deliver { provider } => std.bytes.of_str(provider.deliver_reviewed(input, args[2])?)
     }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Process } {
     try {
+        let limit = input_limit(action(std.os.args())?)
         let input = std.bytes.Bytes.new()
         while std.sys.Stdio.read_in(mut input)? > 0 {
-            if input.len() > 65536 { fail ichor.Invalid { reason: "fixture exceeds 64 KiB" } }
+            if input.len() > limit { fail ichor.Invalid { reason: "input exceeds $limit bytes" } }
         }
         let result = respond(std.os.args(), input.to_str()?)?
         std.sys.Stdio.write_out(result)?
