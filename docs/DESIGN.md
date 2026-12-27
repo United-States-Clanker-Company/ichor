@@ -2,13 +2,13 @@
 
 **Decision.** Build the web engine in Blood, beginning with a deterministic CPU renderer. Keep a single owner for the live web document. Let a separate compositor present complete revisions while the owner works on the next one. Cache layout in local coordinates so moving a paragraph can cost less than measuring it again.
 
-**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The CLI also supports [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. The process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
+**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The macOS app and CLI support [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. The process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
 
 ## 1. What the engine owns
 
 The proposed Bloodletter engine owns navigation policy, resource scheduling, HTML and CSS processing, the DOM, JavaScript execution, layout, hit testing, painting and composition. The embedding application owns windows, tabs, the address bar, history UI and user permission prompts. A host can be a headless test runner or a native app. It supplies surfaces and input without exposing window handles to page code.
 
-Use native adapters for the OS sandbox, authenticated transport, font services, graphics drivers, audio and platform accessibility. For the first desktop port use macOS, a Metal backend and system font shaping. Maintain CPU rendering for tests and fallback. Keep the portable algorithms and the JavaScript VM in Blood. There is no dependency on Blink, WebKit, Gecko, V8 or a web view.
+Use native adapters for the OS sandbox, authenticated transport, font services, graphics drivers, audio and platform accessibility. The macOS app currently displays CPU-rendered pixels. Metal and system font shaping are future work. Maintain CPU rendering for tests and fallback. Keep the portable algorithms and the JavaScript VM in Blood. There is no dependency on Blink, WebKit, Gecko, V8 or a web view.
 
 ```text
 Host application
@@ -30,7 +30,15 @@ Browser broker ── assigns document identities and owns the frame tree
 
 The broker owns the mapping from a frame to its live document and permitted process. A cross-site child submits a surface. Its parent receives a surface reference and permitted metadata, never the child's DOM or arbitrary pixel readback. Enforce same-origin checks even among documents placed in the same process. [Site isolation background](https://www.chromium.org/Home/chromium-security/site-isolation/)
 
-### Host contract
+### Current macOS host
+
+The [SwiftUI window](../apps/desktop/macOS/Ichor.swift) owns tabs and local navigation. Each [tab](../apps/desktop/macOS/Browser.swift) keeps a history cursor and a snapshot of its loaded file. Navigation and reload create a fresh revision. Width changes rerender the snapshot. A cancelled render or a result from a previous revision cannot replace the current frame.
+
+The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a bounded document on stdin to the [Blood helper](../apps/desktop/main.blood). The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This process boundary provides no OS sandbox. Open only trusted files.
+
+For page questions the same helper takes the displayed snapshot and width. Preview and send are separate actions. Only send receives the selected provider's API key. The page's file path stays in the host.
+
+### Proposed host contract
 
 | Message | Meaning and lifetime |
 |---|---|

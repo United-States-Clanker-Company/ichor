@@ -1,0 +1,35 @@
+namespace desktop
+
+test "render fits the document and reflows at the requested width" {
+    provide { std.sys.Process.Test, std.sys.Env.Test } {
+        let html = "<p>one two</p>"
+        let narrow = respond(["render", "36"], html)?
+        let wide = respond(["render", "84"], html)?
+        assert narrow[..13] == b"P6\n36 32\n255\n" && narrow.len() == 13 + 36 * 32 * 3
+        assert wide[..13] == b"P6\n84 16\n255\n" && wide.len() == 13 + 84 * 16 * 3
+        let blank = respond(["render", "1"], "")?
+        assert blank == b"P6\n1 1\n255\n\xff\xff\xff"
+    }
+}
+
+test "previews use full lines below the fold and honor the right edge" {
+    let html = "<style>p {margin-bottom: 900px}</style><p>TOP</p><b>ENDx</b>"
+    provide { std.sys.Process.Test, std.sys.Env.Test } {
+        for provider in ["chatgpt", "claude"] {
+            let body = std.text.from_utf8(respond(["preview", "36", provider.clone(), "Where?"], html)?)?
+            assert body.contains("TOP") && body.contains("END") && !body.contains("ENDx")
+        }
+    }
+}
+
+test "invalid modes, extra arguments and oversized frames fail closed" {
+    provide { std.sys.Process.Test, std.sys.Env.Test } {
+        let valid = action(["send", "960", "claude", "question"])?
+        assert valid is .Ask { provider: .Claude, mode: .Send }
+        let bad = try action(["typo", "960", "chatgpt", "question"])
+        let extra = try action(["send", "960", "claude", "question", "--preview"])
+        let tall: Option<Vec<u8>> = try respond(["render", "120"], "<style>p {padding: 4096px}</style><p>x</p>")
+        let wide: Option<Vec<u8>> = try respond(["render", "4097"], "")
+        assert bad.is_err() && extra.is_err() && tall.is_none() && wide.is_none()
+    }
+}

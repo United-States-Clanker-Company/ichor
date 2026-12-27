@@ -1,0 +1,78 @@
+import Foundation
+
+@main
+struct DesktopTests {
+    @MainActor static func main() async throws {
+        let renderer = Renderer(executable: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appending(path: "first page.html")
+        let second = folder.appending(path: "second.html")
+        let broken = folder.appending(path: "broken.html")
+        try Data("<p>Original</p>".utf8).write(to: page)
+        try Data("<script>unsupported</script>".utf8).write(to: broken)
+
+        let browser = Browser()
+        let tab = browser.selected
+        for address in ["https://example.invalid", "file://remote.invalid/page.html"] {
+            browser.address = address
+            browser.submit()
+            precondition(browser.message != nil && tab.url == nil && !tab.canGoBack)
+            browser.message = nil
+        }
+        browser.address = page.absoluteString
+        browser.submit()
+        precondition(tab.url?.path == page.path)
+        browser.open(second)
+        tab.back()
+        precondition(tab.url?.path == page.path && tab.canGoForward)
+        tab.forward()
+        precondition(tab.url == second)
+        tab.back()
+        browser.open(broken)
+        precondition(!tab.canGoForward)
+        tab.back()
+
+        browser.newTab()
+        let other = browser.selected
+        precondition(other.url == nil && !other.canGoBack)
+        browser.open(second)
+        browser.cycle(-1)
+        precondition(browser.selected === tab && tab.url?.path == page.path)
+        browser.close(tab)
+        precondition(browser.selected === other && other.url == second)
+        browser.close(other)
+        precondition(browser.tabs.count == 1 && browser.selected.url == nil)
+
+        let active = browser.selected
+        browser.open(page)
+        await active.render(width: 256, using: renderer)
+        precondition(active.frame?.image.width == 256)
+        try Data("<p>Changed</p>".utf8).write(to: page)
+        await active.render(width: 160, using: renderer)
+        guard let resized = active.frame else { fatalError("No resized frame") }
+        precondition(resized.image.width == 160)
+        for provider in ["chatgpt", "claude"] {
+            let preview = try await renderer.ask(resized.page.bytes, width: resized.image.width,
+                                                provider: provider, question: "What changed?", send: false)
+            precondition(preview.contains("Original") && !preview.contains("Changed"))
+        }
+        active.reload()
+        await active.render(width: 160, using: renderer)
+        precondition(active.frame?.page.bytes == Data("<p>Changed</p>".utf8))
+
+        // Navigate as soon as the pending resize yields the main actor.
+        let navigation = Task { active.visit(broken) }
+        await active.render(width: 200, using: renderer)
+        await navigation.value
+        precondition(active.url == broken && active.frame == nil)
+        await active.render(width: 200, using: renderer)
+        guard case .failed = active.content else { fatalError("Unsupported markup did not fail") }
+        precondition(active.frame == nil)
+        active.back()
+        await active.render(width: 200, using: renderer)
+        precondition(active.frame?.page.url == page && active.frame?.image.width == 200)
+        print("Desktop navigation, rendering, snapshots, both previews and error recovery passed")
+    }
+}

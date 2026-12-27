@@ -1,0 +1,10 @@
+Package {
+    name: "desktop"
+    version: "0.3.0"
+    entry: "desktop.main"
+    caps: [.Stdio, .Env, .Process]
+    deps: [
+        Dep { name: "bloodletter" }
+        Dep { name: "ichor", caps: [.Env, .Process] }
+    ]
+}

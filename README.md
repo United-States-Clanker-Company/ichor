@@ -1,12 +1,36 @@
 # Ichor
 
-Ichor is a browser project written in [Blood](https://github.com/anomalyco/blood). Its engine, **Bloodletter**, renders trusted local fixtures offline. The current app is a headless CLI. It can export a page, apply text edits and [ask ChatGPT or Claude about visible text](#ask-chatgpt-or-claude-about-a-page). There is no desktop UI, general web browsing or JavaScript runtime yet.
+Ichor is a native macOS browser for trusted local HTML files. **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood), renders pages offline. The desktop app and headless CLI can both [ask ChatGPT or Claude about a page](#ask-chatgpt-or-claude-about-a-page). General web browsing and JavaScript are still planned.
 
 Bloodletter parses a [small markup and CSS subset](#fixture-language), lays out blocks and draws RGB pixels. It can run independently of Ichor. The [engine design](docs/DESIGN.md) separates the working renderer from plans for scripting, isolation and compositing.
 
 [![A local HTML page rendered by Bloodletter, with a green headline and a station report](examples/field.png)](examples/field.html)
 
-## Run it
+## Run the desktop app
+
+Use macOS 14 or later with Swift 6, Xcode command line tools and Blood 0.0.22. From the repository root, run
+
+```sh
+tools/build-desktop.sh
+open .build/Ichor.app
+```
+
+The build signs a local app bundle and includes the Blood renderer and three sample pages. Try **Blue Orbit** to see scrolling, or drop a trusted HTML file on the page. Ichor accepts absolute paths, paths beginning with `~/` and local `file:` URLs. Pages must fit the [supported subset](#fixture-language), 64 KiB source limit and 8,192 pixel height limit.
+
+| Action | Shortcut |
+|---|---|
+| Open file or focus location | ⌘O or ⌘L |
+| New tab or close tab | ⌘T or ⌘W |
+| Back or forward | ⌘[ or ⌘] |
+| Reload from disk | ⌘R |
+| Export the full rendered page as PNG | ⌘S |
+| Ask about the page | ⇧⌘K |
+
+Use the View menu to zoom. Resizing and zooming reflow the loaded snapshot. Reload to see changes on disk. The PNG contains the full page at its current layout width, up to 4,096 pixels.
+
+The sparkles button opens the assistant panel. **Preview Request** shows the outgoing JSON locally. **Send** shares the question and rendered text, including text below the fold, with the selected provider. Both actions use the same loaded snapshot. Provider or question changes clear the preview. For live use, launch `.build/Ichor.app/Contents/MacOS/Ichor` from a shell that has the corresponding API key below. API charges may apply.
+
+## Run the headless CLI
 
 The [workspace](workspace.blood) pins Blood 0.0.22. Run these commands from the repository root. If the installed compiler is outside your PATH, use `~/.blood/bin/blood`.
 
@@ -40,8 +64,8 @@ Existing `FLINT_OPENAI_MODEL` and `FLINT_CLAUDE_MODEL` values still work when th
 
 **To send a request**, supply the corresponding API key in your environment and omit `--preview`. API usage may incur charges. For example, `./ichor --ask claude examples/field.html 'Summarize this page.'` prints the answer to standard output. Use `--plugins` to check which variables are set. It does not validate a key with the provider.
 
-- Only `--ask` without `--preview` contacts a provider. Each call is independent and rereads the file. A previous preview stays local and does not freeze the file for later calls.
-- The request contains the question, fixed instructions, model settings and text from complete cells in the 960 × 600 viewport. It excludes the file path, markup, CSS, hidden subtrees, same-color lines, cropped cells, and text beyond the viewport. Visible sensitive text can still be included. Check the preview before sharing. Your question is a command-line argument and may appear in shell history.
+- In the CLI, only `--ask` without `--preview` contacts a provider. Each call is independent and rereads the file. A previous preview stays local and does not freeze the file for later calls.
+- The CLI request contains the question, fixed instructions, model settings and text from complete cells in the 960 × 600 viewport. It excludes the file path, markup, CSS, hidden subtrees, same-color lines, cropped cells, and text beyond the viewport. Visible sensitive text can still be included. Check the preview before sharing. Your question is a command-line argument and may appear in shell history.
 - The plugin starts `/usr/bin/curl` 8.3+ directly with its default config disabled, sends the JSON body on stdin and passes the selected key in a restricted child environment. It uses fixed HTTPS endpoints, no redirects or automatic retries, a 90-second timeout and a 1 MiB response limit. Only textual assistant replies reach stdout. OpenAI requests set `store` to false. Provider data policies still apply.
 - For the live Blood surface, `ichor.Plugin.Claude.ask_surface(surface, question, .Preview)?` uses the current edited document. Choose `ichor.Plugin.ChatGPT` for OpenAI or `.Send` to issue a request. The host supplies the environment and process services.
 
@@ -87,6 +111,7 @@ Each package has its own manifest and version. The root workspace resolves local
 | Directory | Responsibility |
 |---|---|
 | [apps/ichor](apps/ichor) | Browser logic for provider selection, question validation and preview or send |
+| [apps/desktop](apps/desktop) | SwiftUI window and Blood helper for local rendering and page questions |
 | [apps/headless](apps/headless) | CLI entry point, file I/O, streaming PPM export and diagnostics |
 | [engine/bloodletter](engine/bloodletter) | HTML parser, DOM, CSS, layout, paint, viewport text and rasterization |
 | [plugins/chatgpt](plugins/chatgpt) and [plugins/claude](plugins/claude) | Provider endpoints, credentials, request formats and reply parsing |
@@ -97,6 +122,8 @@ Each package has its own manifest and version. The root workspace resolves local
 | [docs](docs) | Engine design and performance notes |
 
 ## Verification
+
+On macOS, run `tools/check-desktop.sh` to build and verify the signed bundle, render its examples and test navigation, snapshots, error recovery and both offline previews against the bundled helper.
 
 Run `tools/check.sh` with Blood, Python 3 and unzip on your PATH. It checks and tests the workspace, builds the CLI and tests Bloodletter in isolation. It also compares pixels, diagnostics, a three-frame stream and both preview bodies against the [pre-migration CLI](tests/visual/baselines/Flint-0.3.0.zip). The plugin integration test uses loopback only.
 
