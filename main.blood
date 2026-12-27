@@ -1,0 +1,68 @@
+namespace flint
+
+@derive(Eq)
+struct Paint {
+    x: i64, y: i64, w: i64, h: i64,
+    color: i64, text: str = "", scale: i64 = 1
+}
+
+@derive(Show)
+struct Invalid { reason: str }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let args = std.os.args()
+    try {
+        if args.len() > 0 && args[0] == "--ask" {
+            let result = ask(args)?
+            std.sys.Stdio.write_out("$result\n")?
+            return 0
+        }
+        if args.len() == 1 && args[0] == "--plugins" {
+            std.sys.Stdio.write_out(plugin_list())?
+            return 0
+        }
+        let frames = args.len() > 0 && args[0] == "--frames"
+        let path = if frames && args.len() >= 2 { args[1].clone() }
+            else if args.len() > 0 { args[0].clone() }
+            else { "examples/field.html" }
+        let output = if args.len() > 1 { args[1].clone() } else { "frame.ppm" }
+        let bad = if frames { args.len() < 2 || args.len() % 2 != 0 } else {
+            (args.len() > 2 && args.len() != 4) || !output.ends_with(".ppm") || path == output
+        }
+        if bad || path == "--help" {
+            std.sys.Stdio.eprintln("usage: flint [trusted-input.html [frame.ppm [text-node-index replacement]]]")
+            std.sys.Stdio.eprintln("       flint --frames trusted-input.html [index replacement]... > sequence.ppm")
+            std.sys.Stdio.eprintln("       flint --plugins")
+            std.sys.Stdio.eprintln("       flint --ask chatgpt|claude input.html 'question' [--preview]")
+            return if path == "--help" { 0 } else { 2 }
+        }
+        let html = std.sys.Fs.read_text(path)?
+        if frames {
+            let surface = open_surface(html, 960, 600)?
+            std.sys.Stdio.write_out(surface.bytes())?
+            let i = 2u64
+            while i < args.len() {
+                let index = std.num.parse_u64(args[i]) ?? 0
+                surface.edit(index, args[i + 1].clone())?
+                std.sys.Stdio.write_out(surface.bytes())?
+                i += 2
+            }
+            return 0
+        }
+        let page = load_page(html)?
+        let work = layout(mut page, 960)
+        if args.len() == 4 {
+            let index = std.num.parse_u64(args[2]) ?? page.nodes.len()
+            replace_text(mut page, index, args[3].clone())?
+            work = layout(mut page, 960)
+        }
+        let list = display_list(page, 600)
+        write_ppm(output, list, 960, 600)?
+        std.sys.Stdio.eprintln("$output  960x600  nodes ${page.nodes.len()}  measured ${work.measured}  reused subtrees ${work.reused}  commands ${list.len()}")
+        0
+    } catch {
+        Invalid { reason } => { std.sys.Stdio.eprintln("flint: $reason"); 1 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("flint: expected UTF-8"); 1 }
+        std.sys.IoError { path: file, .. } => { std.sys.Stdio.eprintln("flint: I/O error on $file"); 1 }
+    }
+}

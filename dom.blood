@@ -1,0 +1,106 @@
+namespace flint
+
+// Append-only arena. Node zero is a synthetic document root.
+struct Node {
+    tag: str, parent: u64, style: Style,
+    text: str = "", children: Vec<u64> = []
+}
+
+fn is_name(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    !s.is_empty()
+}
+
+fn check_ascii(s: str) fails { Invalid } {
+    if s.len() > 65536 { fail Invalid { reason: "fixture exceeds 64 KiB" } }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c != 9 && c != 10 && c != 13 && (c < 32 || c > 126) {
+            fail Invalid { reason: "expected printable ASCII at byte $i" }
+        }
+    }
+}
+
+fn open_node(header: str, parent: u64, inherited: Style, rules: [Rule]) -> Node fails { Invalid } {
+    if is_name(header) && header != "script" && header != "style" {
+        let style = resolve(inherited, header, "", "", rules)
+        return Node { tag: header.clone(), parent, style }
+    }
+    let parts = header.split_views(" ")
+    if parts.is_empty() || !is_name(parts[0]) || parts[0] == "script" || parts[0] == "style" {
+        fail Invalid { reason: "unsupported tag <$header>" }
+    }
+    let class_name = ""
+    let id = ""
+    for i in 1..parts.len() {
+        let attr = parts[i].trim()
+        if attr.is_empty() { continue }
+        let eq = std.bytes.find_byte(attr, 0, attr.len(), '=')
+        if eq + 3 >= attr.len() || attr.byte(eq + 1) != '"' || !attr.ends_with("\"") {
+            fail Invalid { reason: "expected a quoted attribute" }
+        }
+        let value = attr[eq + 2..attr.len() - 1].clone()
+        if !is_name(value) { fail Invalid { reason: "expected one name per attribute" } }
+        if attr[..eq] == "id" && id.is_empty() { id = value }
+        else if attr[..eq] == "class" && class_name.is_empty() { class_name = value }
+        else { fail Invalid { reason: "unknown or duplicate attribute $attr" } }
+    }
+    let style = resolve(inherited, parts[0], class_name, id, rules)
+    Node { tag: parts[0].to_owned(), parent, style }
+}
+
+fn parse(html: str) -> Vec<Node> fails { Invalid } {
+    check_ascii(html)?
+    let source = html.trim_view()
+    let rules = Vec.new<Rule>()
+    let at = 0u64
+    if source.starts_with("<style>") {
+        let end = std.bytes.find(source, 7, source.len(), "</style>")
+        if end == source.len() { fail Invalid { reason: "missing </style>" } }
+        rules = stylesheet(source[7..end])?
+        at = end + 8
+    }
+    let nodes = Vec.new<Node>()
+    nodes.push(Node { tag: "#document", parent: 0, style: Style {} })
+    let current = 0u64
+    let depth = 0u64
+    while at < source.len() {
+        if source.byte(at) == '<' {
+            let end = std.bytes.find_byte(source, at + 1, source.len(), '>')
+            if end == source.len() { fail Invalid { reason: "missing >" } }
+            let header = source[at + 1..end].trim()
+            at = end + 1
+            if header.starts_with("/") {
+                if current == 0 || header[1..] != nodes[current].tag {
+                    fail Invalid { reason: "unexpected <$header>" }
+                }
+                current = nodes[current].parent
+                depth -= 1
+                continue
+            }
+            if depth >= 64 { fail Invalid { reason: "more than 64 nested elements" } }
+            let child = open_node(header, current, nodes[current].style, rules)?
+            let index = nodes.len()
+            nodes[current].children.push(index)
+            nodes.push(move child)
+            current = index
+            depth += 1
+        } else {
+            let end = std.bytes.find_byte(source, at, source.len(), '<')
+            let text = source[at..end].trim()
+            at = end
+            if text.is_empty() { continue }
+            let inherited = nodes[current].style
+            let style = Style { ink: inherited.ink, scale: inherited.scale }
+            let index = nodes.len()
+            nodes[current].children.push(index)
+            nodes.push(Node { tag: "#text", parent: current, style, text })
+        }
+        if nodes.len() > 4096 { fail Invalid { reason: "more than 4096 nodes" } }
+    }
+    if current != 0 { fail Invalid { reason: "unclosed <${nodes[current].tag}>" } }
+    nodes
+}

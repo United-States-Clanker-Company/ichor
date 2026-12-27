@@ -1,0 +1,299 @@
+{
+  "edits": 6000,
+  "pairs": 7,
+  "order": "min median max",
+  "errors": 0,
+  "checksums": [
+    [
+      2316997123203043795,
+      14343137356582937219,
+      17614801922072880899,
+      17614801922072880899
+    ],
+    [
+      13482936525148980183,
+      4301234208074494851,
+      10778291494751435011,
+      10778291494751435011
+    ]
+  ],
+  "summary": {
+    "reflow_ns": {
+      "old": [
+        53455.368,
+        54141.416666666664,
+        62040.54866666667
+      ],
+      "new": [
+        10370.916666666666,
+        10437.3195,
+        10533.770833333334
+      ],
+      "median_ratio": 5.187291302778139
+    },
+    "reflow_new_bytes": {
+      "old": [
+        655295.0,
+        655295.0,
+        655295.0
+      ],
+      "new": [
+        296.0,
+        296.0,
+        296.0
+      ],
+      "median_ratio": 2213.8344594594596
+    },
+    "reflow_rss": {
+      "old": [
+        3440640,
+        4112384,
+        4112384
+      ],
+      "new": [
+        3375104,
+        3375104,
+        3375104
+      ],
+      "median_ratio": 1.2184466019417475
+    },
+    "letter_ns": {
+      "old": [
+        53246.61116666667,
+        53383.243,
+        54165.875
+      ],
+      "new": [
+        211.125,
+        215.33333333333334,
+        229.0695
+      ],
+      "median_ratio": 247.90979721362228
+    },
+    "letter_new_bytes": {
+      "old": [
+        655167.0,
+        655167.0,
+        655167.0
+      ],
+      "new": [
+        104.0,
+        104.0,
+        104.0
+      ],
+      "median_ratio": 6299.682692307692
+    },
+    "letter_rss": {
+      "old": [
+        3424256,
+        3440640,
+        4112384
+      ],
+      "new": [
+        3358720,
+        3375104,
+        3375104
+      ],
+      "median_ratio": 1.0194174757281553
+    },
+    "cli_ms": {
+      "old": [
+        9.68325,
+        10.754,
+        11.549916
+      ],
+      "new": [
+        9.532333,
+        10.782792,
+        11.296709
+      ],
+      "median_ratio": 0.9973298195866154
+    },
+    "cli_rss": {
+      "old": [
+        3440640,
+        3457024,
+        3457024
+      ],
+      "new": [
+        1736704,
+        1753088,
+        1753088
+      ],
+      "median_ratio": 1.97196261682243
+    },
+    "cli_cpu_us": {
+      "old": [
+        1598.0,
+        1759.9999999999998,
+        1912.0
+      ],
+      "new": [
+        1674.0,
+        1742.9999999999998,
+        1914.9999999999998
+      ],
+      "median_ratio": 1.0097532989099254
+    }
+  },
+  "trials": {
+    "old": [
+      {
+        "reflow_ns": 62040.54866666667,
+        "reflow_new_bytes": 655295.0,
+        "reflow_rss": 4112384,
+        "letter_ns": 54165.875,
+        "letter_new_bytes": 655167.0,
+        "letter_rss": 3440640,
+        "cli_ms": 9.68325,
+        "cli_rss": 3440640,
+        "cli_cpu_us": 1677.9999999999998
+      },
+      {
+        "reflow_ns": 54460.604166666664,
+        "reflow_new_bytes": 655295.0,
+        "reflow_rss": 4112384,
+        "letter_ns": 53267.34016666667,
+        "letter_new_bytes": 655167.0,
+        "letter_rss": 3440640,
+        "cli_ms": 11.549916,
+        "cli_rss": 3457024,
+        "cli_cpu_us": 1912.0
+      },
+      {
+        "reflow_ns": 56092.520833333336,
+        "reflow_new_bytes": 655295.0,
+        "reflow_rss": 4112384,
+        "letter_ns": 53662.125,
+        "letter_new_bytes": 655167.0,
+        "letter_rss": 3424256,
+        "cli_ms": 10.754,
+        "cli_rss": 3457024,
+        "cli_cpu_us": 1759.9999999999998
+      },
+      {
+        "reflow_ns": 53933.25,
+        "reflow_new_bytes": 655295.0,
+        "reflow_rss": 3440640,
+        "letter_ns": 53383.243,
+        "letter_new_bytes": 655167.0,
+        "letter_rss": 3440640,
+        "cli_ms": 10.564875,
+        "cli_rss": 3457024,
+        "cli_cpu_us": 1598.0
+      },
+      {
+        "reflow_ns": 53510.1805,
+        "reflow_new_bytes": 655295.0,
+        "reflow_rss": 3440640,
+        "letter_ns": 53339.09716666667,
+        "letter_new_bytes": 655167.0,
+        "letter_rss": 3440640,
+        "cli_ms": 10.711625,
+        "cli_rss": 3457024,
+        "cli_cpu_us": 1696.9999999999998
+      },
+      {
+        "reflow_ns": 53455.368,
+        "reflow_new_bytes": 655295.0,
+        "reflow_rss": 3440640,
+        "letter_ns": 53246.61116666667,
+        "letter_new_bytes": 655167.0,
+        "letter_rss": 3440640,
+        "cli_ms": 10.7805,
+        "cli_rss": 3457024,
+        "cli_cpu_us": 1762.0
+      },
+      {
+        "reflow_ns": 54141.416666666664,
+        "reflow_new_bytes": 655295.0,
+        "reflow_rss": 4112384,
+        "letter_ns": 53433.71516666667,
+        "letter_new_bytes": 655167.0,
+        "letter_rss": 4112384,
+        "cli_ms": 10.841166,
+        "cli_rss": 3457024,
+        "cli_cpu_us": 1774.9999999999998
+      }
+    ],
+    "new": [
+      {
+        "reflow_ns": 10533.770833333334,
+        "reflow_new_bytes": 296.0,
+        "reflow_rss": 3375104,
+        "letter_ns": 229.0695,
+        "letter_new_bytes": 104.0,
+        "letter_rss": 3375104,
+        "cli_ms": 11.296709,
+        "cli_rss": 1753088,
+        "cli_cpu_us": 1893.0
+      },
+      {
+        "reflow_ns": 10370.916666666666,
+        "reflow_new_bytes": 296.0,
+        "reflow_rss": 3375104,
+        "letter_ns": 211.125,
+        "letter_new_bytes": 104.0,
+        "letter_rss": 3375104,
+        "cli_ms": 9.671958,
+        "cli_rss": 1753088,
+        "cli_cpu_us": 1674.0
+      },
+      {
+        "reflow_ns": 10448.861166666667,
+        "reflow_new_bytes": 296.0,
+        "reflow_rss": 3375104,
+        "letter_ns": 215.3265,
+        "letter_new_bytes": 104.0,
+        "letter_rss": 3375104,
+        "cli_ms": 9.532333,
+        "cli_rss": 1753088,
+        "cli_cpu_us": 1742.9999999999998
+      },
+      {
+        "reflow_ns": 10423.007,
+        "reflow_new_bytes": 296.0,
+        "reflow_rss": 3375104,
+        "letter_ns": 225.39583333333334,
+        "letter_new_bytes": 104.0,
+        "letter_rss": 3375104,
+        "cli_ms": 10.85525,
+        "cli_rss": 1753088,
+        "cli_cpu_us": 1682.9999999999998
+      },
+      {
+        "reflow_ns": 10421.909833333333,
+        "reflow_new_bytes": 296.0,
+        "reflow_rss": 3375104,
+        "letter_ns": 215.33333333333334,
+        "letter_new_bytes": 104.0,
+        "letter_rss": 3375104,
+        "cli_ms": 10.782792,
+        "cli_rss": 1736704,
+        "cli_cpu_us": 1696.0
+      },
+      {
+        "reflow_ns": 10445.055666666667,
+        "reflow_new_bytes": 296.0,
+        "reflow_rss": 3375104,
+        "letter_ns": 214.118,
+        "letter_new_bytes": 104.0,
+        "letter_rss": 3358720,
+        "cli_ms": 10.820125,
+        "cli_rss": 1753088,
+        "cli_cpu_us": 1914.9999999999998
+      },
+      {
+        "reflow_ns": 10437.3195,
+        "reflow_new_bytes": 296.0,
+        "reflow_rss": 3375104,
+        "letter_ns": 226.40266666666668,
+        "letter_new_bytes": 104.0,
+        "letter_rss": 3375104,
+        "cli_ms": 10.651625,
+        "cli_rss": 1753088,
+        "cli_cpu_us": 1856.0
+      }
+    ]
+  }
+}

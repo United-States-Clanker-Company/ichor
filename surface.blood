@@ -1,0 +1,122 @@
+namespace flint
+
+// A live viewport owns both the layout and the pixels for that layout.
+// One-shot exports use the streaming writer and never allocate this buffer.
+struct Surface {
+    priv page: Page, priv width: i64, priv height: i64, priv ppm: Vec<u8>,
+    priv commands: Vec<Paint> = []
+}
+
+fn open_surface(html: str, width: i64, height: i64) -> Surface fails { Invalid } {
+    if width < 1 || height < 1 || width > 8192 || height > 8192 {
+        fail Invalid { reason: "expected a viewport between 1 and 8192 pixels per axis" }
+    }
+    let page = load_page(html)?
+    let _ = layout(mut page, width)
+    let ppm = rasterize(display_list(page, height), width, height)
+    Surface { page, width, height, ppm }
+}
+
+fn Surface.bytes(s: Surface) -> [u8] { s.ppm.view_of() }
+
+// A text edit cannot move the beginning of its own block in forward flow.
+@derive(Copy)
+priv struct Origin { x: i64 = 0, y: i64, paper: i64 = -1 }
+
+priv fn text_origin(page: Page, index: u64, outside: i64) -> Origin {
+    let child = index
+    let pos = Origin { y: 0 }
+    while child != 0 {
+        let parent = page.nodes[child].parent
+        let style = page.nodes[parent].style
+        if style.hidden { return Origin { y: outside } }
+        if pos.paper < 0 { pos.paper = style.paper }
+        pos.x += style.padding
+        pos.y += style.padding
+        for sibling in page.nodes[parent].children {
+            if sibling == child { break }
+            if !page.nodes[sibling].style.hidden {
+                pos.y += page.fragments[sibling].height + page.nodes[sibling].style.gap
+            }
+        }
+        child = parent
+    }
+    if pos.paper < 0 { pos.paper = 0xFFFFFF }
+    pos
+}
+
+priv fn Surface.repaint(mut s: Surface, start: i64, bottom: i64) {
+    if start >= bottom { return }
+    s.commands.clear()
+    let _ = paint_block(s.page, 0, 0, 0, start, bottom, mut s.commands)
+    let stride = (s.width * 3).to_u64()
+    let first = s.ppm.len() - stride * s.height.to_u64()
+    let band = s.ppm.slice_mut(first + stride * start.to_u64(), first + stride * bottom.to_u64())
+    draw_band(s.commands, s.width, start, mut band)
+}
+
+// Fixed-size ASCII cells can be erased independently. Overflow can cross
+// a background edge, so redraw whole bands in that case.
+priv fn patch_lines(mut ppm: Vec<u8>, width: i64, height: i64, pos: Origin,
+                    style: Style, old: [str], after: Fragment) -> bool {
+    if old.len() != after.lines.len() { return false }
+    let stride = 6 * style.scale
+    let h = 8 * style.scale
+    let header = ppm.len() - (width * height * 3).to_u64()
+    let pixels = ppm.slice_mut(header, ppm.len())
+    for i in 0..old.len() {
+        let y = pos.y + i.to_i64() * h
+        if y >= height { break }
+        let line = after.lines[i]
+        let end = std.num.max(old[i].len(), line.len())
+        if end.to_i64() * stride > after.width { return false }
+        let start = std.bytes.common_prefix_len(old[i], line)
+        if old[i].len() == line.len() {
+            while end > start && old[i].byte(end - 1) == line.byte(end - 1) { end -= 1 }
+        }
+        if start == end { continue }
+        let x = pos.x + start.to_i64() * stride
+        fill_rgb(mut pixels, width, height, x, y, (end - start).to_i64() * stride, h, pos.paper)
+        draw_text(mut pixels, width, height, x, y, line[start..std.num.min(end, line.len())], style.ink, style.scale)
+    }
+    true
+}
+
+fn Surface.edit(mut s: Surface, index: u64, move text: str) fails { Invalid } {
+    replace_text(mut s.page, index, move text)?
+    if !s.page.fragments[0].dirty { return }
+    let pos = text_origin(s.page, index, s.height)
+    let top = pos.y
+    let before = std.mem.take(mut s.page.fragments[index].lines)
+    if top >= s.height {
+        let _ = layout(mut s.page, s.width)
+        return
+    }
+    // Only text changes. Its available width is fixed and every ancestor
+    // sums child heights, so the same delta applies up to the document root.
+    let prior = s.page.fragments[index].height
+    let old_end = std.num.min(s.height, top + prior)
+    let width = s.page.fragments[index].width
+    let work = Work {}
+    let h = measure(s.page.nodes, mut s.page.fragments.view_of_mut(), index, width, true, mut work)
+    let parent = index
+    while parent != 0 {
+        parent = s.page.nodes[parent].parent
+        s.page.fragments[parent].height += h - prior
+        s.page.fragments[parent].dirty = false
+    }
+    if patch_lines(mut s.ppm, s.width, s.height, pos, s.page.nodes[index].style,
+                   before, s.page.fragments[index]) { return }
+    let new_end = std.num.min(s.height, top + s.page.fragments[index].height)
+    // Every row below this block shifts by exactly the same amount. Move it
+    // before painting the replacement, preserving overlaps in either direction.
+    let kept = s.height - std.num.max(old_end, new_end)
+    if kept > 0 && old_end != new_end {
+        let stride = (s.width * 3).to_u64()
+        let first = s.ppm.len() - stride * s.height.to_u64()
+        s.ppm.copy_within(first + new_end.to_u64() * stride, first + old_end.to_u64() * stride,
+            kept.to_u64() * stride)
+    }
+    s.repaint(top, new_end)
+    s.repaint(new_end + kept, s.height)
+}

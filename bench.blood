@@ -1,0 +1,75 @@
+namespace flint
+
+// One changed paragraph in 32 groups of 32. Both cases begin with warm
+// geometry and use the same text replacement, width and measurement function.
+priv fn article() -> str {
+    let html = ""
+    for _ in 0u64..32 {
+        html.push("<section>")
+        for _ in 0u64..32 {
+            html.push("<p>One two three four five six seven eight nine ten.</p>")
+        }
+        html.push("</section>")
+    }
+    html
+}
+
+priv fn edit_cost(mut b: std.perf.Bencher, reuse: bool, draw: bool) -> u64 {
+    let page = load_page(article()) ?? { return 0 }
+    let _ = layout(mut page, 360)
+    let changed = false
+    let sum = 0u64
+    while b.step() {
+        let value = if changed { "Short" } else { "A replacement paragraph that must break onto another line." }
+        changed = !changed
+        replace_text(mut page, 3, value) ?? { return 0 }
+        let work = Work {}
+        let h = measure(page.nodes, mut page.fragments.view_of_mut(), 0, 360, reuse, mut work)
+        sum = sum.wrapping_add(h.to_u64())
+        if draw {
+            let list = display_list(page, 600)
+            let frame = rasterize(list, 360, 600)
+            sum = sum.wrapping_add(frame[10000].to_u64())
+        }
+    }
+    sum
+}
+
+pub fn bench_edit_retained(mut b: std.perf.Bencher) -> u64 { edit_cost(mut b, true, false) }
+pub fn bench_edit_full(mut b: std.perf.Bencher) -> u64 { edit_cost(mut b, false, false) }
+
+// Measure a persistent viewport. Read a moving sample from every complete frame.
+priv fn live_cost(mut b: std.perf.Bencher, one: str, two: str) -> u64 {
+    let surface = open_surface(article(), 360, 600) ?? { return 0 }
+    let i = 0u64
+    let sum = 0u64
+    while b.step() {
+        let value = if i % 2 == 0 { one.clone() } else { two.clone() }
+        surface.edit(3, move value) ?? { return 0 }
+        let pixels = surface.bytes()
+        sum = sum.wrapping_add(pixels[pixels.len() - 648000 + i % 648000].to_u64())
+        i += 1
+    }
+    sum
+}
+
+pub fn bench_frame_retained(mut b: std.perf.Bencher) -> u64 {
+    live_cost(mut b, "Short", "A replacement paragraph that must break onto another line.")
+}
+pub fn bench_frame_letter(mut b: std.perf.Bencher) -> u64 { live_cost(mut b, "A train", "B train") }
+pub fn bench_frame_redraw(mut b: std.perf.Bencher) -> u64 { edit_cost(mut b, true, true) }
+pub fn bench_frame_full(mut b: std.perf.Bencher) -> u64 { edit_cost(mut b, false, true) }
+
+test "benchmark touches one path through 1024 paragraphs" {
+    let page = load_page(article())?
+    let cold = layout(mut page, 360)
+    assert cold.measured == 2081
+    replace_text(mut page, 3, "Short")?
+    let warm = layout(mut page, 360)
+    assert warm.measured == 4 && warm.reused == 62
+    let list = display_list(page, 600)
+    let work = Work {}
+    let _ = measure(page.nodes, mut page.fragments.view_of_mut(), 0, 360, false, mut work)
+    assert work.measured == 2081
+    assert list == display_list(page, 600)
+}

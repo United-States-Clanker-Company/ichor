@@ -1,0 +1,43 @@
+namespace flint
+
+fn checksum(frame: [u8]) -> u64 {
+    let n = 0u64
+    for b in frame { n = n.wrapping_mul(31).wrapping_add(b.to_u64()) }
+    n
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { Invalid } {
+    let args = std.os.args()
+    let count = std.num.parse_u64(args[1]) ?? 0
+    let one = if args[0] == "reflow" { "Short" } else { "A train" }
+    let two = if args[0] == "reflow" { "A replacement paragraph that must break onto another line." } else { "B train" }
+    let html = ""
+    for _ in 0u64..32 {
+        html.push("<section>")
+        for _ in 0u64..32 {
+            html.push("<p>One two three four five six seven eight nine ten.</p>")
+        }
+        html.push("</section>")
+    }
+    let surface = open_surface(html, 360, 600)?
+    surface.edit(3, one.clone())?
+    let a = checksum(surface.bytes())
+    surface.edit(3, two.clone())?
+    let b = checksum(surface.bytes())
+    if a == b { fail Invalid { reason: "edits produced the same image" } }
+    let sample = 0u64
+    let heap = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    for i in 0u64..count {
+        let value = if i % 2 == 0 { one.clone() } else { two.clone() }
+        surface.edit(3, move value)?
+        let ppm = surface.bytes()
+        let offset = ppm.len() - 648000
+        sample = sample.wrapping_mul(31).wrapping_add(ppm[offset].to_u64() + ppm[offset + 8 * 1080 + 6].to_u64() + ppm[offset + (i * 113) % 648000].to_u64())
+    }
+    let dt = std.perf.now_ns() - start
+    let allocated = std.perf.heap_bytes() - heap
+    let final = checksum(surface.bytes())
+    if final != (if count % 2 == 0 { b } else { a }) { fail Invalid { reason: "stale last frame" } }
+    std.sys.Stdio.eprintln("$dt $allocated $sample $a $b $final")
+}

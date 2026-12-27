@@ -1,0 +1,143 @@
+namespace flint
+
+test "a later property of equal specificity wins, text inherits only ink and size" {
+    let page = load_page(r#"<style>
+        #lead { color: #0044AA }
+        .big { color: #FFFFFF; padding: 4px }
+        p { background-color: #020202; font-size: 16px }
+        p { font-size: 24px }
+    </style><p id="lead" class="big">Ok</p>"#)?
+    let _ = layout(mut page, 100)
+    let list = display_list(page, 600)
+    assert list.len() == 2
+    assert list[0].color == 0x020202
+    assert list[0].h == 32
+    assert list[1].color == 0x0044AA && list[1].scale == 3
+    assert list[1].x == 4 && list[1].y == 4
+}
+
+test "hidden subtrees take no space and generate no paint" {
+    let page = load_page("<style>aside { display: none }</style><aside><p>gone</p></aside><p>shown</p>")?
+    let _ = layout(mut page, 140)
+    let list = display_list(page, 600)
+    assert list.len() == 1 && list[0].text == "shown" && list[0].y == 0
+}
+
+test "a growing sibling changes placement without rebreaking the next paragraph" {
+    let page = load_page("<p>one</p><p>two</p>")?
+    let cold = layout(mut page, 48)
+    assert cold.measured == 5
+    let warm = layout(mut page, 48)
+    assert warm.measured == 0 && warm.reused == 1
+    replace_text(mut page, 2, "one three")?
+    let edit = layout(mut page, 48)
+    assert edit.measured == 3 && edit.reused == 1
+    let list = display_list(page, 600)
+    assert list.len() == 3 && list[2].y == 32
+    assert list[2].text == "two"
+    let resized = layout(mut page, 160)
+    assert resized.measured == 5
+    let wider = display_list(page, 600)
+    assert wider.len() == 2 && wider[1].y == 16
+}
+
+test "invalid fixtures fail before layout" {
+    let bad = try load_page("<p>text</div>")
+    assert bad.is_err()
+    let script = try load_page("<script>alert(1)</script>")
+    assert script.is_err()
+    let wildcard = try load_page("<style>p:hover { color: #AABBCC }</style>")
+    assert wildcard.is_err()
+    let invalid_size = try load_page("<style>p { font-size: 0px }</style>")
+    assert invalid_size.is_err()
+    let bad_color = try load_page("<style>p { color: #FFFFFG }</style>")
+    assert bad_color.is_err()
+    let deep = ""
+    for _ in 0u64..65 { deep.push("<x>") }
+    let too_deep = try load_page(deep)
+    assert too_deep.is_err()
+}
+
+test "collapse whitespace, preserve overflowing words and handle zero columns" {
+    let lines = wrap("  hi \n there\t you  ", 8)
+    assert lines.len() == 2 && lines[0] == "hi there" && lines[1] == "you"
+    let short = wrap("word a", 0)
+    assert short.len() == 2 && short[0] == "word"
+}
+
+test "incremental edits match fresh layout and raster output" (seed: u64) {
+    let prefix = "<style>main { padding: 2px; color: #882200 } p { margin-bottom: 5px } aside { background-color: #F0AC11 }</style><main><p>"
+    let suffix = "</p><aside>after</aside></main>"
+    let page = load_page("${prefix}hi${suffix}")?
+    let _ = layout(mut page, 100)
+    for i in 0u64..12 {
+        let value = "ok"
+        for _ in 0u64..((i * 5 + seed % 17) % 9) { value.push(" test") }
+        let width = 80 + ((i / 4 + seed % 19) % 5).to_i64() * 15
+        replace_text(mut page, 3, value.clone())?
+        let _ = layout(mut page, width)
+        let fresh = load_page("${prefix}${value}${suffix}")?
+        let _ = layout(mut fresh, width)
+        let got = display_list(page, 600)
+        let want = display_list(fresh, 600)
+        assert got == want
+        assert rasterize(got, width, 192) == rasterize(want, width, 192)
+    }
+}
+
+test "empty replacement and an identical write preserve geometry invariants" {
+    let page = load_page("<p>Hello</p><p>World</p>")?
+    let _ = layout(mut page, 100)
+    replace_text(mut page, 2, "Hello")?
+    assert layout(mut page, 100).measured == 0
+    replace_text(mut page, 2, "")?
+    let _ = layout(mut page, 100)
+    let list = display_list(page, 600)
+    assert list.len() == 1 && list[0].text == "World" && list[0].y == 0
+}
+
+test "viewport cutoff agrees with unrestricted paint even on a partially visible line" {
+    let page = load_page("<style>main { padding: 4px } p { padding: 8px; background-color: #ff4422 }</style><main><p>one two three</p><p>four</p></main>")?
+    let _ = layout(mut page, 88)
+    let full = display_list(page, 1000)
+    for height in 1i64..110 {
+        let clipped = display_list(page, height)
+        if height < 12 { assert clipped.len() < full.len() }
+        assert rasterize(full, 88, height) == rasterize(clipped, 88, height)
+    }
+}
+
+test "live pixels agree after growth, shrink, overflowing words, invisible edits and clipping" (seed: u64) {
+    let source = "<style>main{padding:3px;background-color:#224466} p{background-color:#EA8742;padding:5px;margin-bottom:2px} aside{display:none} b{font-size:24px}</style><main><p>Top</p><p>Middle</p><aside>hidden</aside><b>Bottom text</b></main>End"
+    let width = (75 + seed % 187).to_i64()
+    let height = (61 + (seed % 61) * 5).to_i64()
+    let surface = open_surface(source, width, height)?
+    let reference = load_page(source)?
+    let ids: [u64; 5] = [3, 5, 7, 9, 10]
+    let values: [str; 7] = ["one two three four five", "", "T", "Same words", "aLongWordThatOverflows", "  white   space", "S"]
+    for step in 0u64..35 {
+        let id = ids[(step + seed % 5) % 5]
+        let text = values[(step + seed % 7) % 7]
+        surface.edit(id, text.clone())?
+        replace_text(mut reference, id, text.clone())?
+        let _ = layout(mut reference, width)
+        let want = rasterize(display_list(reference, height), width, height)
+        assert std.bytes.cmp(surface.bytes(), want) == .Equal
+    }
+}
+
+test "same-line edits preserve the suffix and restore the inherited background" {
+    let prefix = "<style>main{padding:4px;background-color:#612864;color:#ffffff}p{padding:7px}</style><main><p>"
+    let suffix = "</p><p>Unchanged</p></main>"
+    let surface = open_surface("${prefix}A train${suffix}", 140, 85)?
+    let texts: [str; 7] = ["B train", "B trail", "B trail", "B  trail", "B tr", "B trench", " "]
+    for text in texts {
+        surface.edit(3, text.clone())?
+        let fresh = open_surface("${prefix}${text}${suffix}", 140, 85)?
+        assert std.bytes.cmp(surface.bytes(), fresh.bytes()) == .Equal
+    }
+    let bad = try surface.edit(2, "not text")
+    assert bad.is_err()
+    let after = open_surface("${prefix} ${suffix}", 140, 85)?
+    assert std.bytes.cmp(surface.bytes(), after.bytes()) == .Equal
+}

@@ -1,0 +1,228 @@
+namespace flint
+
+// Each row uses five low bits, leftmost pixel first. The sixth column
+// separates letters. Row eight carries descenders. No system fonts.
+fn glyph(c: u32) -> [u8; 8] {
+    match c {
+        'A' => [14,17,17,31,17,17,17,0],
+        'B' => [30,17,17,30,17,17,30,0],
+        'C' => [14,17,16,16,16,17,14,0],
+        'D' => [30,17,17,17,17,17,30,0],
+        'E' => [31,16,16,30,16,16,31,0],
+        'F' => [31,16,16,30,16,16,16,0],
+        'G' => [14,17,16,23,17,17,14,0],
+        'H' => [17,17,17,31,17,17,17,0],
+        'I' => [14,4,4,4,4,4,14,0],
+        'J' => [7,2,2,2,2,18,12,0],
+        'K' => [17,18,20,24,20,18,17,0],
+        'L' => [16,16,16,16,16,16,31,0],
+        'M' => [17,27,21,21,17,17,17,0],
+        'N' => [17,25,25,21,19,19,17,0],
+        'O' => [14,17,17,17,17,17,14,0],
+        'P' => [30,17,17,30,16,16,16,0],
+        'Q' => [14,17,17,17,21,18,13,0],
+        'R' => [30,17,17,30,20,18,17,0],
+        'S' => [15,16,16,14,1,1,30,0],
+        'T' => [31,4,4,4,4,4,4,0],
+        'U' => [17,17,17,17,17,17,14,0],
+        'V' => [17,17,17,17,17,10,4,0],
+        'W' => [17,17,17,21,21,21,10,0],
+        'X' => [17,17,10,4,10,17,17,0],
+        'Y' => [17,17,10,4,4,4,4,0],
+        'Z' => [31,1,2,4,8,16,31,0],
+        'a' => [0,0,14,1,15,17,15,0],
+        'b' => [16,16,30,17,17,17,30,0],
+        'c' => [0,0,15,16,16,16,15,0],
+        'd' => [1,1,15,17,17,17,15,0],
+        'e' => [0,0,14,17,31,16,14,0],
+        'f' => [3,4,15,4,4,4,4,0],
+        'g' => [0,0,15,17,17,15,1,14],
+        'h' => [16,16,30,17,17,17,17,0],
+        'i' => [4,0,12,4,4,4,14,0],
+        'j' => [2,0,6,2,2,2,18,12],
+        'k' => [16,16,18,20,24,20,18,0],
+        'l' => [12,4,4,4,4,4,2,0],
+        'm' => [0,0,26,21,21,21,21,0],
+        'n' => [0,0,30,17,17,17,17,0],
+        'o' => [0,0,14,17,17,17,14,0],
+        'p' => [0,0,30,17,17,30,16,16],
+        'q' => [0,0,15,17,17,15,1,1],
+        'r' => [0,0,22,25,16,16,16,0],
+        's' => [0,0,15,16,14,1,30,0],
+        't' => [0,8,30,8,8,8,6,0],
+        'u' => [0,0,17,17,17,17,15,0],
+        'v' => [0,0,17,17,17,10,4,0],
+        'w' => [0,0,17,17,21,21,10,0],
+        'x' => [0,0,17,10,4,10,17,0],
+        'y' => [0,0,17,17,17,15,1,14],
+        'z' => [0,0,31,2,4,8,31,0],
+        '0' => [14,17,19,21,25,17,14,0],
+        '1' => [4,12,4,4,4,4,14,0],
+        '2' => [14,17,1,2,4,8,31,0],
+        '3' => [30,1,1,14,1,1,30,0],
+        '4' => [2,6,10,18,31,2,2,0],
+        '5' => [31,16,16,30,1,1,30,0],
+        '6' => [14,16,16,30,17,17,14,0],
+        '7' => [31,1,2,4,8,8,8,0],
+        '8' => [14,17,17,14,17,17,14,0],
+        '9' => [14,17,17,15,1,1,14,0],
+        ' ' => [0,0,0,0,0,0,0,0],
+        '.' => [0,0,0,0,0,12,12,0],
+        ',' => [0,0,0,0,0,12,4,8],
+        ':' => [0,12,12,0,0,12,12,0],
+        ';' => [0,12,12,0,0,12,4,8],
+        '?' => [14,17,1,2,4,0,4,0],
+        '!' => [4,4,4,4,4,0,4,0],
+        '-' => [0,0,0,31,0,0,0,0],
+        '_' => [0,0,0,0,0,0,31,0],
+        '=' => [0,0,31,0,31,0,0,0],
+        '+' => [0,4,4,31,4,4,0,0],
+        '/' => [1,1,2,4,8,16,16,0],
+        '\\' => [16,16,8,4,2,1,1,0],
+        '[' => [14,8,8,8,8,8,14,0],
+        ']' => [14,2,2,2,2,2,14,0],
+        '(' => [2,4,8,8,8,4,2,0],
+        ')' => [8,4,2,2,2,4,8,0],
+        '{' => [3,4,4,8,4,4,3,0],
+        '}' => [24,4,4,2,4,4,24,0],
+        '<' => [0,2,4,8,4,2,0,0],
+        '>' => [0,8,4,2,4,8,0,0],
+        '|' => [4,4,4,4,4,4,4,0],
+        '"' => [10,10,10,0,0,0,0,0],
+        '\'' => [4,4,4,0,0,0,0,0],
+        '`' => [8,4,0,0,0,0,0,0],
+        '~' => [0,0,9,21,18,0,0,0],
+        '^' => [4,10,17,0,0,0,0,0],
+        '*' => [0,4,21,14,21,4,0,0],
+        '#' => [10,10,31,10,31,10,10,0],
+        '@' => [14,17,23,21,23,16,14,0],
+        '$' => [4,15,20,14,5,30,4,0],
+        '%' => [25,25,2,4,8,19,19,0],
+        '&' => [12,18,20,8,21,18,13,0],
+        _ => [31,17,21,17,21,17,31,0],
+    }
+}
+
+fn fill_rgb(mut pixels: [u8], width: i64, height: i64, x: i64, y: i64, w: i64, h: i64, rgb: i64) {
+    let left = std.num.max(0, x)
+    let top = std.num.max(0, y)
+    let right = std.num.min(width, x.saturating_add(w))
+    let bottom = std.num.min(height, y.saturating_add(h))
+    if left >= right || top >= bottom { return }
+    let r = (rgb >> 16).to_u8()
+    let g = (rgb >> 8).to_u8()
+    let b = rgb.to_u8()
+    if right - left < 16 {
+        for row in top..bottom {
+            let offset = ((row * width + left) * 3).to_u64()
+            for _ in left..right {
+                pixels[offset] = r
+                pixels[offset + 1] = g
+                pixels[offset + 2] = b
+                offset += 3
+            }
+        }
+        return
+    }
+    // Three interleaved RGB vectors cover 16 pixels.
+    let pattern: [u8; 18] = [r,g,b, r,g,b, r,g,b, r,g,b, r,g,b, r,g,b]
+    let a = std.simd.u8x16.load(pattern, 0)
+    let mid = std.simd.u8x16.load(pattern, 1)
+    let z = std.simd.u8x16.load(pattern, 2)
+    for row in top..bottom {
+        let offset = ((row * width + left) * 3).to_u64()
+        let stop = ((row * width + right) * 3).to_u64()
+        while offset + 48 <= stop {
+            std.simd.u8x16.store(a, mut pixels, offset)
+            std.simd.u8x16.store(mid, mut pixels, offset + 16)
+            std.simd.u8x16.store(z, mut pixels, offset + 32)
+            offset += 48
+        }
+        while offset < stop {
+            pixels[offset] = r
+            pixels[offset + 1] = g
+            pixels[offset + 2] = b
+            offset += 3
+        }
+    }
+}
+
+fn rasterize(cmds: [Paint], width: i64, height: i64) -> Vec<u8> {
+    if width < 1 || height < 1 || width > 8192 || height > 8192 { return [] }
+    let out = std.bytes.of_str("P6\n$width $height\n255\n")
+    let start = out.len()
+    let end = start + (width * height * 3).to_u64()
+    out.resize_u8(end, 0)
+    let pixels = out.slice_mut(start, end)
+    draw_band(cmds, width, 0, mut pixels)
+    out
+}
+
+fn draw_band(cmds: [Paint], width: i64, start_y: i64, mut pixels: [u8]) {
+    let height = pixels.len().to_i64() / (width * 3)
+    if cmds.is_empty() || !cmds[0].text.is_empty() || cmds[0].x != 0 ||
+        cmds[0].y > start_y || cmds[0].w < width || cmds[0].y.saturating_add(cmds[0].h) < start_y + height {
+        std.slice.fill(mut pixels, 255u8)
+    }
+    for cmd in cmds {
+        let y = cmd.y - start_y
+        if cmd.x >= width || y >= height { continue }
+        if cmd.text.is_empty() {
+            fill_rgb(mut pixels, width, height, cmd.x, y, cmd.w, cmd.h, cmd.color)
+            continue
+        }
+        let s = cmd.scale
+        if s < 1 || s > 1024 || y + 8 * s <= 0 { continue }
+        draw_text(mut pixels, width, height, cmd.x, y, cmd.text, cmd.color, s)
+    }
+}
+
+fn draw_text(mut pixels: [u8], width: i64, height: i64, left: i64, y: i64,
+             text: str, ink: i64, scale: i64) {
+    let first = (std.num.max(0, -y) / scale).to_u64()
+    let end = std.num.min(8, (height - y + scale - 1) / scale).to_u64()
+    let x = left
+    for c in text.chars() {
+        if x >= width { break }
+        if x + 5 * scale > 0 {
+            let rows = glyph(c)
+            for i in first..end {
+                let bits = rows[i]
+                if bits == 0 { continue }
+                let top = y + i.to_i64() * scale
+                for j in 0u64..5 {
+                    if bits & (16u8 >> j.to_u8()) != 0 {
+                        fill_rgb(mut pixels, width, height, x + j.to_i64() * scale,
+                            top, scale, scale, ink)
+                    }
+                }
+            }
+        }
+        x += 6 * scale
+    }
+}
+
+test "raster clips to the viewport and paints in command order" {
+    let cmds: Vec<Paint> = [
+        Paint { x: -1, y: -1, w: 3, h: 2, color: 0x010203, text: "", scale: 1 },
+        Paint { x: 1, y: 0, w: 3, h: 3, color: 0xabc3fe, text: "", scale: 1 },
+    ]
+    let expected = std.bytes.of_str("P6\n2 2\n255\n")
+    let rgb: Vec<u8> = [1,2,3, 171,195,254, 255,255,255, 171,195,254]
+    expected.append_copy(rgb)
+    assert rasterize(cmds, 2, 2) == expected
+    assert rasterize(cmds, 0, 2).is_empty()
+    assert rasterize(cmds, 2, 8193).is_empty()
+}
+
+test "raster advances by six scaled pixels and leaves unset bits untouched" {
+    let cmds: Vec<Paint> = [
+        Paint { x: -2, y: -1, w: 24, h: 16, color: 0, text: "AA", scale: 2 },
+    ]
+    let ppm = rasterize(cmds, 15, 1)
+    let start = std.bytes.of_str("P6\n15 1\n255\n").len()
+    for x in 0u64..15 {
+        let expected: u8 = if x < 6 || x >= 12 { 0 } else { 255 }
+        assert ppm[start + x * 3] == expected
+    }
+}

@@ -1,0 +1,110 @@
+namespace flint
+
+@derive(Copy)
+struct Style {
+    ink: i64 = 0x101820, paper: i64 = -1, scale: i64 = 2,
+    padding: i64 = 0, gap: i64 = 0, hidden: bool = false
+}
+
+struct Rule {
+    selector: str, rank: i64,
+    declarations: Vec<Declaration>
+}
+
+@derive(Copy)
+enum Declaration {
+    Ink(i64), Paper(i64), Size(i64), Padding(i64), Gap(i64), Hidden(bool)
+}
+
+fn color(value: str) -> i64 fails { Invalid } {
+    if value.len() != 7 || !value.starts_with("#") {
+        fail Invalid { reason: "expected #RRGGBB, got $value" }
+    }
+    let n = 0i64
+    for i in 1u64..7 {
+        let b = value.byte(i).to_i64()
+        n *= 16
+        if b >= 48 && b <= 57 { n += b - 48 }
+        else if b >= 65 && b <= 70 { n += b - 55 }
+        else if b >= 97 && b <= 102 { n += b - 87 }
+        else { fail Invalid { reason: "invalid color $value" } }
+    }
+    n
+}
+
+fn pixels(value: str) -> i64 fails { Invalid } {
+    if !value.ends_with("px") { fail Invalid { reason: "expected px, got $value" } }
+    let n = std.num.parse_i64(value[0..value.len() - 2]) ?? -1
+    if n < 0 || n > 4096 { fail Invalid { reason: "length outside 0..4096px" } }
+    n
+}
+
+fn declaration(key: str, value: str) -> Declaration fails { Invalid } {
+    if key == "color" { return .Ink(color(value)?) }
+    if key == "background-color" { return .Paper(color(value)?) }
+    if key == "padding" { return .Padding(pixels(value)?) }
+    if key == "margin-bottom" { return .Gap(pixels(value)?) }
+    if key == "display" && (value == "none" || value == "block") { return .Hidden(value == "none") }
+    if key == "font-size" {
+        let size = pixels(value)?
+        if size >= 8 && size <= 128 && size % 8 == 0 { return .Size(size / 8) }
+    }
+    fail Invalid { reason: "unsupported declaration $key: $value" }
+}
+
+fn stylesheet(css: str) -> Vec<Rule> fails { Invalid } {
+    let rules = Vec.new<Rule>()
+    let at = 0u64
+    while at < css.len() {
+        let open = std.bytes.find_byte(css, at, css.len(), '{')
+        if open == css.len() {
+            if !css[at..open].trim().is_empty() { fail Invalid { reason: "missing CSS block" } }
+            break
+        }
+        let end = std.bytes.find_byte(css, open + 1, css.len(), '}')
+        if end == css.len() { fail Invalid { reason: "unclosed CSS block" } }
+        let selector = css[at..open].trim()
+        let rank = if selector.starts_with("#") { 3i64 } else if selector.starts_with(".") { 2i64 } else { 1i64 }
+        let start = if rank == 1 { 0u64 } else { 1u64 }
+        if !is_name(selector[start..]) { fail Invalid { reason: "unsupported selector $selector" } }
+        let declarations = Vec.new<Declaration>()
+        let cursor = open + 1
+        while cursor < end {
+            let next = std.bytes.find_byte(css, cursor, end, ';')
+            let part = css[cursor..next].trim_view()
+            cursor = next + 1
+            if part.is_empty() { continue }
+            let sep = std.bytes.find_byte(part, 0, part.len(), ':')
+            if sep == part.len() { fail Invalid { reason: "missing CSS colon" } }
+            declarations.push(declaration(part[..sep].trim_view(), part[sep + 1..].trim_view())?)
+        }
+        if rules.len() >= 128 { fail Invalid { reason: "more than 128 rules" } }
+        rules.push(Rule { selector, rank, declarations })
+        at = end + 1
+    }
+    rules
+}
+
+// Each pass preserves source order. A rule only replaces the properties it sets.
+fn resolve(parent: Style, tag: str, class_name: str, id: str, rules: [Rule]) -> Style {
+    let s = Style { ink: parent.ink, scale: parent.scale }
+    for rank in 1i64..4 {
+        for rule in rules {
+            if rule.rank != rank { continue }
+            if rank == 1 && rule.selector != tag { continue }
+            if rank == 2 && rule.selector[1..] != class_name { continue }
+            if rank == 3 && rule.selector[1..] != id { continue }
+            for d in rule.declarations {
+                match d {
+                    .Ink(n) => s.ink = n,
+                    .Paper(n) => s.paper = n,
+                    .Padding(n) => s.padding = n,
+                    .Gap(n) => s.gap = n,
+                    .Size(n) => s.scale = n,
+                    .Hidden(v) => s.hidden = v,
+                }
+            }
+        }
+    }
+    s
+}

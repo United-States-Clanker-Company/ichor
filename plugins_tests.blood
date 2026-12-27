@@ -1,0 +1,66 @@
+namespace flint
+
+test "excerpt follows viewport, visibility and edits" {
+    let html = r#"<style>
+        aside { display: none }
+        small { color: #FFFFFF }
+        b { background-color: #44FF66; color: #44FF66 }
+    </style><p id="secret">ABCDEF</p><aside>hidden</aside><small>invisible</small><b>same</b><p>last</p>"#
+    let page = load_page(html)?
+    let _ = layout(mut page, 50)
+    assert page_excerpt(page, 50, 63)? == "ABCD"
+    assert page_excerpt(page, 50, 64)? == "ABCD\nlast"
+    replace_text(mut page, 2, "new")?
+    let stale = try page_excerpt(page, 50, 64)
+    assert stale.is_err()
+    let _ = layout(mut page, 50)
+    assert page_excerpt(page, 50, 64)? == "new\nlast"
+    let clipped = try page_excerpt(page, 50, 15)
+    assert clipped.is_err()
+}
+
+test "an overflowing word cannot expose a suffix past its own backdrop" {
+    let page = load_page("<style>main {padding:12px} p {background-color:#000000;color:#ffffff}</style><main><p>okX</p></main>")?
+    let _ = layout(mut page, 48)
+    assert page_excerpt(page, 48, 64)? == "ok"
+}
+
+test "ChatGPT collects assistant text and ignores reasoning blocks" {
+    let raw = r#"{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"A"},{"type":"output_text","text":"B"}]}]}"#
+    assert Plugin.ChatGPT.reply("$raw\n200")? == "A\nB"
+    let broken = try Plugin.ChatGPT.reply("${raw}garbage\n200")
+    assert broken.is_err()
+    let refused = try Plugin.ChatGPT.reply("{\"status\":\"incomplete\",\"output\":[]}\n200")
+    assert refused.is_err()
+}
+
+test "Claude collects only text, rejects truncation, and sanitizes terminal output" {
+    let raw = r#"{"role":"assistant","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"Hello!"}]}"#
+    assert Plugin.Claude.reply("$raw\n200")? == "Hello!"
+    let part = raw.replace("end_turn", "max_tokens")
+    let partial = try Plugin.Claude.reply("$part\n200")
+    assert partial.is_err()
+    let unsafe_text = raw.replace("Hello!", r#"\u001b[2J"#)
+    let control = try Plugin.Claude.reply("$unsafe_text\n200")
+    assert control.is_err()
+}
+
+test "provider and status boundaries fail closed" {
+    let unknown = try plugin("https://example.invalid")
+    assert unknown.is_err()
+    let rate = try Plugin.ChatGPT.reply("private\n429")
+    assert rate.is_err()
+    let redirect = try Plugin.Claude.reply("private\n307")
+    assert redirect.is_err()
+}
+
+test "a preview uses the current live document without performing a request" {
+    let surface = open_surface("<main>Original</main>", 300, 80)?
+    surface.edit(2, "Revised")?
+    provide { std.sys.Process.Test, std.sys.Env.Test } {
+        for p in [Plugin.ChatGPT, Plugin.Claude] {
+            let body = p.ask_page(surface.page, surface.width, surface.height, "What changed?", .Preview)?
+            assert body.contains("Revised") && !body.contains("Original")
+        }
+    }
+}
