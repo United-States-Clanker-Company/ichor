@@ -1,12 +1,12 @@
-# Flint engine design
+# Bloodletter engine design
 
 **Decision.** Build the web engine in Blood, beginning with a deterministic CPU renderer. Keep a single owner for the live web document. Let a separate compositor present complete revisions while the owner works on the next one. Cache layout in local coordinates so moving a paragraph can cost less than measuring it again.
 
-**Status.** [The runnable slice](README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The CLI also supports [explicit page questions](README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. The process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
+**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The CLI also supports [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. The process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
 
 ## 1. What the engine owns
 
-Flint owns navigation policy, resource scheduling, HTML and CSS processing, the DOM, JavaScript execution, layout, hit testing, painting and composition. The embedding application owns windows, tabs, the address bar, history UI and user permission prompts. A host can be a headless test runner or a native app. It supplies surfaces and input without exposing window handles to page code.
+The proposed Bloodletter engine owns navigation policy, resource scheduling, HTML and CSS processing, the DOM, JavaScript execution, layout, hit testing, painting and composition. The embedding application owns windows, tabs, the address bar, history UI and user permission prompts. A host can be a headless test runner or a native app. It supplies surfaces and input without exposing window handles to page code.
 
 Use native adapters for the OS sandbox, authenticated transport, font services, graphics drivers, audio and platform accessibility. For the first desktop port use macOS, a Metal backend and system font shaping. Maintain CPU rendering for tests and fallback. Keep the portable algorithms and the JavaScript VM in Blood. There is no dependency on Blink, WebKit, Gecko, V8 or a web view.
 
@@ -70,7 +70,7 @@ On removal, a detached node may still be reachable from JS. Only reclaim a slot 
 
 Keep parser buffers, style tables, fragment storage and the JS heap distinct. Intern repeated names per document. Index hostile strings using a seeded map. Use checked integer bounds before converting signed lengths to unsigned storage sizes. Store CSS geometry in signed 64-bit units of 1/64 CSS pixel with explicit supported ranges. Round transformed edges consistently at the raster boundary.
 
-Only the host requires filesystem, environment or process effects in the prototype. The full renderer receives narrow services for resource requests, timers and scene submission. No general file, socket or native-code capability crosses into script. Use owned immutable batches for workers. A worker returns its input revision alongside the result. The owner drops stale results even when cancellation raced with completion. Start single-threaded, then parallelize independent shaping, decoding and tile work when profiling justifies it. [Blood concurrency guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/concurrency.md)
+In the current workspace, Bloodletter has no system capabilities. The headless CLI handles filesystem and terminal I/O. Ichor and the assistant plugins use the environment and process services to prepare and send requests. The full renderer receives narrow services for resource requests, timers and scene submission. No general file, socket or native-code capability crosses into script. Use owned immutable batches for workers. A worker returns its input revision alongside the result. The owner drops stale results even when cancellation raced with completion. Start single-threaded, then parallelize independent shaping, decoding and tile work when profiling justifies it. [Blood concurrency guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/concurrency.md)
 
 ## 3. From bytes to a live document
 
@@ -171,15 +171,12 @@ Pin a [Web Platform Tests](https://web-platform-tests.org/writing-tests/reftests
 
 For performance, keep both flat and nested pages, whole-page invalidations and edits that change no geometry. Alternate baseline and candidate runs on the same machine. Report time, memory and work counts including the cost of maintaining caches. Prefer the simpler path if the cache regresses representative workloads.
 
-**Next implementation.** Replace the balanced-tag reader with a resumable tokenizer and tree builder. Feed identical fixtures one byte at a time, at arbitrary split points and as one buffer. Require identical trees and downstream output for the supported subset, then add malformed-input reference cases. This expands the set of documents Flint can understand while keeping the existing renderer useful.
+**Next implementation.** Replace the balanced-tag reader with a resumable tokenizer and tree builder. Feed identical fixtures one byte at a time, at arbitrary split points and as one buffer. Require identical trees and downstream output for the supported subset, then add malformed-input reference cases. This expands the set of documents Bloodletter can understand while keeping the existing renderer useful.
 
-## 8. Native assistant plugins in 0.3
+## 8. Native assistant plugins
 
-The host can ask one provider about a rendered fixture. These decisions apply to the [plugin implementation](plugins.blood) and [integration test](tools/test_plugins.py).
+[Ichor](../apps/ichor/plugins.blood) selects the provider and delivery mode. A user can request an offline preview or explicitly send a question. The [headless host](../apps/headless/main.blood) reads the fixture and lays it out at the same width used for rendering. A live caller can pass an edited surface directly to `ask_surface`.
 
-- **Named shape** makes the provider and delivery mode explicit. A request selects ChatGPT or Claude and independently chooses preview or send. A page cannot choose the endpoint.
-- **Smallest change** reuses the existing paint list. Both CLI and live callers use the same excerpt logic, with no CSS reimplementation or page script execution.
-- **Boundary discipline** keeps keys, network requests and provider responses in the host. The renderer sees none of the credentials. The only returned action is text output.
-- **Encode the rule** rejects unmeasured or stale pages and keeps previews off the network. Tests cover hidden text, background boundaries, edits and partial glyphs.
-- **Parent owns fan-out** kept compatibility research separate from implementation and gave the integration test its own scratch directory.
-- **Test behavior** and **Prove on the artifact** exercise both CLI paths with a loopback provider and check rendered outputs against version 0.2. The loopback test uses synthetic credentials. It cannot establish provider account access, billing or model availability.
+[Bloodletter](../engine/bloodletter/paint/excerpt.blood) extracts text from its paint list. It rejects stale layout, excludes hidden or clipped cells and limits text to its backdrop. The engine has no access to credentials, assistant responses or network services.
+
+The [ChatGPT](../plugins/chatgpt/provider.blood) and [Claude](../plugins/claude/provider.blood) plugins own their endpoints, model selection and JSON formats. Their [shared transport](../packages/networking/transport.blood) supplies the selected credential to the system TLS client. The [integration test](../tests/integration/test_plugins.py) exercises both paths on loopback with synthetic credentials. Live account access, billing and model availability remain outside the test.

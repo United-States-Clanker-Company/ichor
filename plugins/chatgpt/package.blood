@@ -1,0 +1,6 @@
+Package {
+    name: "chatgpt"
+    version: "0.3.0"
+    caps: [.Env, .Process]
+    deps: [Dep { name: "networking", caps: [.Env, .Process] }]
+}

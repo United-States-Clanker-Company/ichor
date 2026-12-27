@@ -1,0 +1,5 @@
+Package {
+    name: "networking"
+    version: "0.3.0"
+    caps: [.Env, .Process]
+}

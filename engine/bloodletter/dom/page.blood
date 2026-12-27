@@ -1,0 +1,31 @@
+namespace bloodletter
+
+@derive(Show)
+pub struct Invalid { pub reason: str }
+
+pub struct Page { priv nodes: Vec<Node>, priv fragments: Vec<Fragment> }
+
+pub fn Page.node_count(page: Page) -> u64 { page.nodes.len() }
+
+pub fn load_page(html: str) -> Page fails { Invalid } {
+    let nodes = parse(html)?
+    let fragments = Vec.with_capacity<Fragment>(nodes.len())
+    for _ in 0..nodes.len() { fragments.push(Fragment {}) }
+    Page { nodes, fragments }
+}
+
+// The only mutation supported in this slice. Node indices live for one page.
+pub fn replace_text(mut page: Page, index: u64, move value: str) fails { Invalid } {
+    if index >= page.nodes.len() || page.nodes[index].tag != "#text" {
+        fail Invalid { reason: "expected a text node" }
+    }
+    check_ascii(value)?
+    if page.nodes[index].text == value { return }
+    page.nodes[index].text = move value
+    let at = index
+    loop {
+        page.fragments[at].dirty = true
+        if at == 0 { break }
+        at = page.nodes[at].parent
+    }
+}

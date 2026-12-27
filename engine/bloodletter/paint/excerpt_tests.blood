@@ -1,0 +1,26 @@
+namespace bloodletter
+
+test "excerpt follows viewport, visibility and edits" {
+    let html = r#"<style>
+        aside { display: none }
+        small { color: #FFFFFF }
+        b { background-color: #44FF66; color: #44FF66 }
+    </style><p id="secret">ABCDEF</p><aside>hidden</aside><small>invisible</small><b>same</b><p>last</p>"#
+    let page = load_page(html)?
+    let _ = layout(mut page, 50)
+    assert page_excerpt(page, 50, 63)? == "ABCD"
+    assert page_excerpt(page, 50, 64)? == "ABCD\nlast"
+    replace_text(mut page, 2, "new")?
+    let stale = try page_excerpt(page, 50, 64)
+    assert stale.is_err()
+    let _ = layout(mut page, 50)
+    assert page_excerpt(page, 50, 64)? == "new\nlast"
+    let clipped = try page_excerpt(page, 50, 15)
+    assert clipped.is_err()
+}
+
+test "an overflowing word cannot expose a suffix past its own backdrop" {
+    let page = load_page("<style>main {padding:12px} p {background-color:#000000;color:#ffffff}</style><main><p>okX</p></main>")?
+    let _ = layout(mut page, 48)
+    assert page_excerpt(page, 48, 64)? == "ok"
+}

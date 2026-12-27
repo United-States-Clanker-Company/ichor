@@ -1,4 +1,4 @@
-"""Compare two Flint binaries on a seeded corpus. Usage: compare_pixels.py OLD NEW"""
+"""Compare renderer binaries on a seeded corpus. Usage: compare_pixels.py OLD NEW"""
 from pathlib import Path
 from random import Random
 from subprocess import run
@@ -40,6 +40,9 @@ def render(binary, number, html, edit, expected):
         if proc.returncode != expected or output.exists() != (expected == 0):
             raise SystemExit(f"case {number}: {binary} exit {proc.returncode}, {proc.stderr!r}")
         if expected:
+            # Normalize only the old CLI name. The full diagnostic must still match.
+            if proc.stderr.startswith(b"flint: "):
+                return b"ichor: " + proc.stderr[len(b"flint: "):]
             return proc.stderr
         data = output.read_bytes()
         header = b"P6\n960 600\n255\n"

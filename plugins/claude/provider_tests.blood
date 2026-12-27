@@ -1,0 +1,12 @@
+namespace claude
+
+test "Claude collects only text, rejects truncation, and sanitizes terminal output" {
+    let raw = r#"{"role":"assistant","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"Hello!"}]}"#
+    assert reply(raw)? == "Hello!"
+    let part = raw.replace("end_turn", "max_tokens")
+    let partial = try reply(part)
+    assert partial.is_err()
+    let unsafe_text = raw.replace("Hello!", r#"\u001b[2J"#)
+    let control = try reply(unsafe_text)
+    assert control.is_err()
+}

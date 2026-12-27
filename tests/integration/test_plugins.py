@@ -1,9 +1,9 @@
-"""Exercise Flint against loopback only. Run python3 tools/test_plugins.py ."""
+"""Exercise Ichor on loopback only. Run python3 tests/integration/test_plugins.py ."""
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from shutil import copyfile, which
+from shutil import copyfile, copytree, ignore_patterns, which
 from subprocess import run
 from sys import argv
 from tempfile import TemporaryDirectory
@@ -32,25 +32,31 @@ class Mock(BaseHTTPRequestHandler):
 
 
 def build(root, work, server):
-    for path in root.glob("*.blood"):
-        if path.is_file() and not path.is_symlink():
-            copyfile(path, work / path.name)
-    plugin = work / "plugins.blood"
-    source = plugin.read_text()
-    for _, remote, route in PROVIDERS.values():
-        if remote + route not in source:
+    copyfile(root / "workspace.blood", work / "workspace.blood")
+    for folder in ("apps", "engine", "packages", "plugins", "benchmarks"):
+        copytree(root / folder, work / folder, ignore=ignore_patterns(".blood", "*.zip"))
+    origin = f"http://127.0.0.1:{server.server_port}"
+    for name, (_, remote, route) in PROVIDERS.items():
+        plugin = work / "plugins" / name / "provider.blood"
+        source = plugin.read_text()
+        if source.count(remote + route) != 1:
             raise RuntimeError("Provider endpoint changed. Check loopback substitution.")
-        source = source.replace(remote + route, f"http://127.0.0.1:{server.server_port}{route}")
-    if "=https" not in source or "://" in source.replace(f"http://127.0.0.1:{server.server_port}/", ""):
-        raise RuntimeError("Refusing to test with an unverified origin or transport.")
-    plugin.write_text(source.replace("=https", "=http"))
+        plugin.write_text(source.replace(remote + route, origin + route))
+    transport = work / "packages/networking/transport.blood"
+    source = transport.read_text()
+    if source.count('"=https"') != 1:
+        raise RuntimeError("Transport changed. Check loopback substitution.")
+    transport.write_text(source.replace('"=https"', '"=http"'))
+    for path in work.rglob("*.blood"):
+        if not path.name.endswith("_tests.blood") and "://" in path.read_text().replace(origin + "/", ""):
+            raise RuntimeError(f"Unverified origin in {path}")
     blood = which("blood") or Path.home() / ".blood/bin/blood"
-    run([blood, "build", "--opt", "3", "-o", "flint"], cwd=work, check=True)
+    run([blood, "build", "headless.main", "--opt", "3", "-o", "ichor"], cwd=work, check=True)
 
 
 def exercise(work, server, name):
     key, _, route = PROVIDERS[name]
-    args = ["./flint", "--ask", name, "sample.html", QUESTION]
+    args = ["./ichor", "--ask", name, "sample.html", QUESTION]
     env = {"PATH": os.defpath, "HOME": str(work), "NO_PROXY": "*"}
 
     def call(*extra):
@@ -92,8 +98,10 @@ def exercise(work, server, name):
     assert headers.get_content_type() == "application/json" and json.loads(raw) == expected
     if name == "claude":
         assert headers["anthropic-version"]
-    model_var = "FLINT_OPENAI_MODEL" if name == "chatgpt" else "FLINT_CLAUDE_MODEL"
-    env[model_var] = "test-model"
+    suffix = "OPENAI_MODEL" if name == "chatgpt" else "CLAUDE_MODEL"
+    env["FLINT_" + suffix] = "previous-model"
+    assert json.loads(call("--preview").stdout)["model"] == "previous-model" and not server.calls
+    env["ICHOR_" + suffix] = "test-model"
     assert json.loads(call("--preview").stdout)["model"] == "test-model" and not server.calls
     for server.reply in [(302, b""), (429, b""), (401, b'{"error":{"message":"fake-plugin-key"}}'), (200, b'{'), (200, b'{}')]:
         failure = call()

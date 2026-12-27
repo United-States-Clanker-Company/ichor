@@ -1,0 +1,10 @@
+namespace chatgpt
+
+test "ChatGPT collects assistant text and ignores reasoning blocks" {
+    let raw = r#"{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"A"},{"type":"output_text","text":"B"}]}]}"#
+    assert reply(raw)? == "A\nB"
+    let broken = try reply("${raw}garbage")
+    assert broken.is_err()
+    let refused = try reply("{\"status\":\"incomplete\",\"output\":[]}")
+    assert refused.is_err()
+}

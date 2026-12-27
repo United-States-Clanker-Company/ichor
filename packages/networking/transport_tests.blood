@@ -1,0 +1,8 @@
+namespace networking
+
+test "HTTP errors and redirects fail closed" {
+    let rate = try response_body("private\n429", "API_KEY")
+    assert rate.is_err()
+    let redirect = try response_body("private\n307", "API_KEY")
+    assert redirect.is_err()
+}

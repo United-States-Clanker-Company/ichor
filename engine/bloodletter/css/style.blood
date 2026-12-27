@@ -1,4 +1,4 @@
-namespace flint
+namespace bloodletter
 
 @derive(Copy)
 struct Style {

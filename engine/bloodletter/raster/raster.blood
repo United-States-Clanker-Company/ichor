@@ -1,4 +1,4 @@
-namespace flint
+namespace bloodletter
 
 // Each row uses five low bits, leftmost pixel first. The sixth column
 // separates letters. Row eight carries descenders. No system fonts.
@@ -147,7 +147,7 @@ fn fill_rgb(mut pixels: [u8], width: i64, height: i64, x: i64, y: i64, w: i64, h
     }
 }
 
-fn rasterize(cmds: [Paint], width: i64, height: i64) -> Vec<u8> {
+pub fn rasterize(cmds: [Paint], width: i64, height: i64) -> Vec<u8> {
     if width < 1 || height < 1 || width > 8192 || height > 8192 { return [] }
     let out = std.bytes.of_str("P6\n$width $height\n255\n")
     let start = out.len()
@@ -158,7 +158,7 @@ fn rasterize(cmds: [Paint], width: i64, height: i64) -> Vec<u8> {
     out
 }
 
-fn draw_band(cmds: [Paint], width: i64, start_y: i64, mut pixels: [u8]) {
+pub fn draw_band(cmds: [Paint], width: i64, start_y: i64, mut pixels: [u8]) {
     let height = pixels.len().to_i64() / (width * 3)
     if cmds.is_empty() || !cmds[0].text.is_empty() || cmds[0].x != 0 ||
         cmds[0].y > start_y || cmds[0].w < width || cmds[0].y.saturating_add(cmds[0].h) < start_y + height {

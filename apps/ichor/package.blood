@@ -1,0 +1,11 @@
+Package {
+    name: "ichor"
+    version: "0.3.0"
+    caps: [.Env, .Process]
+    deps: [
+        Dep { name: "bloodletter" }
+        Dep { name: "chatgpt", caps: [.Env, .Process] }
+        Dep { name: "claude", caps: [.Env, .Process] }
+        Dep { name: "networking", caps: [.Env, .Process] }
+    ]
+}

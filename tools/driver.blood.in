@@ -1,4 +1,4 @@
-namespace flint
+namespace benchmarks
 
 fn checksum(frame: [u8]) -> u64 {
     let n = 0u64
@@ -6,7 +6,7 @@ fn checksum(frame: [u8]) -> u64 {
     n
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { Invalid } {
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { bloodletter.Invalid } {
     let args = std.os.args()
     let count = std.num.parse_u64(args[1]) ?? 0
     let one = if args[0] == "reflow" { "Short" } else { "A train" }
@@ -19,12 +19,12 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { Invalid } {
         }
         html.push("</section>")
     }
-    let surface = open_surface(html, 360, 600)?
+    let surface = bloodletter.open_surface(html, 360, 600)?
     surface.edit(3, one.clone())?
     let a = checksum(surface.bytes())
     surface.edit(3, two.clone())?
     let b = checksum(surface.bytes())
-    if a == b { fail Invalid { reason: "edits produced the same image" } }
+    if a == b { fail bloodletter.Invalid { reason: "edits produced the same image" } }
     let sample = 0u64
     let heap = std.perf.heap_bytes()
     let start = std.perf.now_ns()
@@ -38,6 +38,6 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { Invalid } {
     let dt = std.perf.now_ns() - start
     let allocated = std.perf.heap_bytes() - heap
     let final = checksum(surface.bytes())
-    if final != (if count % 2 == 0 { b } else { a }) { fail Invalid { reason: "stale last frame" } }
+    if final != (if count % 2 == 0 { b } else { a }) { fail bloodletter.Invalid { reason: "stale last frame" } }
     std.sys.Stdio.eprintln("$dt $allocated $sample $a $b $final")
 }

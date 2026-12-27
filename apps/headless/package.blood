@@ -1,0 +1,10 @@
+Package {
+    name: "headless"
+    version: "0.3.0"
+    entry: "headless.main"
+    caps: [.Stdio, .Env, .Fs, .Process]
+    deps: [
+        Dep { name: "bloodletter" }
+        Dep { name: "ichor", caps: [.Env, .Process] }
+    ]
+}

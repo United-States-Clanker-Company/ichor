@@ -1,0 +1,17 @@
+namespace ichor
+
+test "page content cannot name an arbitrary endpoint" {
+    let unknown = try plugin("https://example.invalid")
+    assert unknown.is_err()
+}
+
+test "a preview uses the current live document without performing a request" {
+    let surface = bloodletter.open_surface("<main>Original</main>", 300, 80)?
+    surface.edit(2, "Revised")?
+    provide { std.sys.Process.Test, std.sys.Env.Test } {
+        for p in [Plugin.ChatGPT, Plugin.Claude] {
+            let body = p.ask_surface(surface, "What changed?", .Preview)?
+            assert body.contains("Revised") && !body.contains("Original")
+        }
+    }
+}

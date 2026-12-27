@@ -1,0 +1,38 @@
+namespace chatgpt
+
+pub fn key_name() -> str { "OPENAI_API_KEY" }
+
+@derive(std.Json)
+priv struct ResponsesBody {
+    model: str, instructions: str, input: str, store: bool = false, max_output_tokens: u64 = 2048
+}
+
+pub fn request(policy: str, prompt: str) -> str needs { std.sys.Env } {
+    let model = std.sys.Env.var_non_empty("ICHOR_OPENAI_MODEL") ?? std.sys.Env.var_non_empty("FLINT_OPENAI_MODEL") ?? "gpt-5-mini"
+    std.json.encode(ResponsesBody { model: model.clone(), instructions: policy.clone(), input: prompt.clone() })
+}
+
+fn reply(raw: str) -> str fails { networking.Invalid } {
+    try {
+        let root = networking.response(raw)?
+        let text = ""
+        if root.field("status")?.as_str()? != "completed" {
+            fail networking.Invalid { reason: "OpenAI did not complete the response" }
+        }
+        let items = root.field("output")?
+        while items.next_elem()? is .Some(item) {
+            if item.field("type")?.as_str()? == "message" && item.field("role")?.as_str()? == "assistant" {
+                networking.read_blocks(item.field("content")?, "output_text", mut text)?
+            }
+        }
+        networking.checked_text(move text)?
+    } catch {
+        std.json.Bad { .. } => fail networking.Invalid { reason: "unexpected provider response" }
+        _ => ?
+    }
+}
+
+pub fn send(body: str) -> str needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
+    let raw = networking.post("https://api.openai.com/v1/responses", key_name(), body, .None)?
+    reply(raw)?
+}

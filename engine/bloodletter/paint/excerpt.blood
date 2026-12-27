@@ -1,0 +1,34 @@
+namespace bloodletter
+
+// Only complete cells from the rendered viewport. The document's markup,
+// attributes, stylesheet, hidden subtrees and path never enter the request.
+pub fn page_excerpt(page: Page, width: i64, height: i64) -> str fails { Invalid } {
+    if page.fragments[0].dirty || page.fragments[0].width != width {
+        fail Invalid { reason: "layout must match the current page and viewport" }
+    }
+    let list = display_list(page, height)
+    let text = ""
+    for i in 0..list.len() {
+        let line = list[i]
+        if line.text.is_empty() || line.x >= width || line.y + line.h > height { continue }
+        let right = width
+        let paper = 0xffffff
+        let j = i
+        while j > 0 {
+            j -= 1
+            let fill = list[j]
+            if fill.text.is_empty() && fill.y <= line.y && line.y < fill.y + fill.h &&
+                fill.x <= line.x && line.x < fill.x + fill.w {
+                right = std.num.min(right, fill.x + fill.w)
+                paper = fill.color
+                break
+            }
+        }
+        let n = std.num.min(line.text.len(), ((right - line.x) / (6 * line.scale)).to_u64())
+        if n == 0 || line.color == paper { continue }
+        if !text.is_empty() { text.push("\n") }
+        text.push(line.text[..n])
+    }
+    if text.trim().is_empty() { fail Invalid { reason: "no readable text in this viewport" } }
+    text
+}

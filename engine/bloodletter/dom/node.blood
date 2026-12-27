@@ -1,0 +1,7 @@
+namespace bloodletter
+
+// Append-only arena. Node zero is a synthetic document root.
+struct Node {
+    tag: str, parent: u64, style: Style,
+    text: str = "", children: Vec<u64> = []
+}

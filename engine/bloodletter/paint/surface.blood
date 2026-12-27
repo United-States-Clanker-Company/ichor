@@ -1,13 +1,13 @@
-namespace flint
+namespace bloodletter
 
 // A live viewport owns both the layout and the pixels for that layout.
 // One-shot exports use the streaming writer and never allocate this buffer.
-struct Surface {
+pub struct Surface {
     priv page: Page, priv width: i64, priv height: i64, priv ppm: Vec<u8>,
     priv commands: Vec<Paint> = []
 }
 
-fn open_surface(html: str, width: i64, height: i64) -> Surface fails { Invalid } {
+pub fn open_surface(html: str, width: i64, height: i64) -> Surface fails { Invalid } {
     if width < 1 || height < 1 || width > 8192 || height > 8192 {
         fail Invalid { reason: "expected a viewport between 1 and 8192 pixels per axis" }
     }
@@ -17,7 +17,7 @@ fn open_surface(html: str, width: i64, height: i64) -> Surface fails { Invalid }
     Surface { page, width, height, ppm }
 }
 
-fn Surface.bytes(s: Surface) -> [u8] { s.ppm.view_of() }
+pub fn Surface.bytes(s: Surface) -> [u8] { s.ppm.view_of() }
 
 // A text edit cannot move the beginning of its own block in forward flow.
 @derive(Copy)
@@ -82,7 +82,7 @@ priv fn patch_lines(mut ppm: Vec<u8>, width: i64, height: i64, pos: Origin,
     true
 }
 
-fn Surface.edit(mut s: Surface, index: u64, move text: str) fails { Invalid } {
+pub fn Surface.edit(mut s: Surface, index: u64, move text: str) fails { Invalid } {
     replace_text(mut s.page, index, move text)?
     if !s.page.fragments[0].dirty { return }
     let pos = text_origin(s.page, index, s.height)
@@ -119,4 +119,8 @@ fn Surface.edit(mut s: Surface, index: u64, move text: str) fails { Invalid } {
     }
     s.repaint(top, new_end)
     s.repaint(new_end + kept, s.height)
+}
+
+pub fn Surface.excerpt(s: Surface) -> str fails { Invalid } {
+    page_excerpt(s.page, s.width, s.height)?
 }

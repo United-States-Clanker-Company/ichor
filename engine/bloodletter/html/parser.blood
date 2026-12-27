@@ -1,10 +1,4 @@
-namespace flint
-
-// Append-only arena. Node zero is a synthetic document root.
-struct Node {
-    tag: str, parent: u64, style: Style,
-    text: str = "", children: Vec<u64> = []
-}
+namespace bloodletter
 
 fn is_name(s: str) -> bool {
     for i in 0..s.len() {

@@ -1,4 +1,4 @@
-"""Alternating release builds. Run from Flint with python3 tools/compare.py Flint-0.1.0.zip."""
+"""Alternating release builds. Run python3 tools/compare.py benchmarks/baselines/Flint-0.1.0.zip."""
 import json
 import os
 from pathlib import Path
@@ -19,15 +19,28 @@ TEXT = ("The doors closed. A single red light slipped past the water tower and v
         "into the pines. Somewhere down the line, a switch clicked back into place.")
 
 
+def copy_workspace(destination):
+    for path, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            if name.endswith(".blood") or name == "package.lock":
+                source = Path(path) / name
+                target = destination / source.relative_to(ROOT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+
+
 def build(path, original):
-    cmd = [BLOOD, "build", "--opt", "3", "--symbols", "-o"]
-    subprocess.run([*cmd, "flint"], cwd=path, check=True, stdout=sys.stderr)
-    main = path / "main.blood"
-    main.write_text(main.read_text().replace("pub fn main(", "pub fn run_cli("))
-    shutil.copyfile(HERE / "driver.blood.in", path / "driver.blood")
+    def compile_entry(entry, output):
+        cmd = [BLOOD, "build", entry, "--opt", "3", "--symbols", "-o", output]
+        subprocess.run(cmd, cwd=path, check=True, stdout=sys.stderr)
+
+    compile_entry("flint.main" if original else "headless.main", "ichor")
     if original:
         shutil.copyfile(HERE / "baseline.blood.in", path / "baseline.blood")
-    subprocess.run([*cmd, "timed"], cwd=path, check=True, stdout=sys.stderr)
+    package = path if original else path / "benchmarks"
+    shutil.copyfile(HERE / "driver.blood.in", package / "driver.blood")
+    compile_entry("benchmarks.main", "timed")
 
 
 def run(folder, args, log):
@@ -60,7 +73,7 @@ def trial(folder, work):
     target = work / "output.ppm"
     # A freshly created empty destination forces the writer to deliver every byte.
     target.write_bytes(b"")
-    args = ["flint", ROOT / "examples/field.html", target, 12, TEXT]
+    args = ["ichor", ROOT / "examples/field.html", target, 12, TEXT]
     dt, rss, cpu = run(folder, args, log)
     result.update(cli_ms=dt / 1e6, cli_rss=rss, cli_cpu_us=cpu)
     data = target.read_bytes()
@@ -77,8 +90,7 @@ def compare(work, archive):
         for name in z.namelist():
             if name.startswith("Flint/") and name.endswith(".blood"):
                 (old / Path(name).name).write_bytes(z.read(name))
-    for source in ROOT.glob("[a-z]*.blood"):
-        shutil.copyfile(source, new / source.name)
+    copy_workspace(new)
     build(old, True)
     build(new, False)
     raw = {"old": [], "new": []}

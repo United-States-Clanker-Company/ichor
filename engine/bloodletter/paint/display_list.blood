@@ -1,0 +1,41 @@
+namespace bloodletter
+
+@derive(Eq)
+pub struct Paint {
+    pub x: i64, pub y: i64, pub w: i64, pub h: i64,
+    pub color: i64, pub text: str = "", pub scale: i64 = 1
+}
+
+fn paint_block(page: Page, index: u64, x: i64, y: i64, start: i64, bottom: i64, mut cmds: Vec<Paint>) -> i64 {
+    let s = page.nodes[index].style
+    if s.hidden { return 0 }
+    let height = page.fragments[index].height
+    let width = page.fragments[index].width
+    if y + height <= start { return height + s.gap }
+    if s.paper >= 0 && height > 0 {
+        cmds.push(Paint { x, y, w: std.num.max(width, 2 * s.padding), h: height, color: s.paper })
+    }
+    let left = x + s.padding
+    let top = y + s.padding
+    for line in page.fragments[index].lines {
+        if top >= bottom { break }
+        if top + 8 * s.scale <= start { top += 8 * s.scale; continue }
+        cmds.push(Paint {
+            x: left, y: top, w: line.len().to_i64() * 6 * s.scale, h: 8 * s.scale,
+            color: s.ink, text: line.clone(), scale: s.scale
+        })
+        top += 8 * s.scale
+    }
+    for child in page.nodes[index].children {
+        // Valid only for forward flow with nonnegative spacing and no transforms.
+        if top >= bottom { break }
+        top += paint_block(page, child, left, top, start, bottom, mut cmds)
+    }
+    height + s.gap
+}
+
+pub fn display_list(page: Page, bottom: i64) -> Vec<Paint> {
+    let cmds = Vec.new<Paint>()
+    let _ = paint_block(page, 0, 0, 0, 0, bottom, mut cmds)
+    cmds
+}

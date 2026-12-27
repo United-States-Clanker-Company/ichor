@@ -1,0 +1,38 @@
+namespace claude
+
+pub fn key_name() -> str { "ANTHROPIC_API_KEY" }
+
+@derive(std.Json)
+priv struct Message { role: str, content: str }
+@derive(std.Json)
+priv struct MessagesBody {
+    model: str, system: str, messages: Vec<Message>, max_tokens: u64 = 2048
+}
+
+pub fn request(policy: str, prompt: str) -> str needs { std.sys.Env } {
+    let model = std.sys.Env.var_non_empty("ICHOR_CLAUDE_MODEL") ?? std.sys.Env.var_non_empty("FLINT_CLAUDE_MODEL") ?? "claude-haiku-5-5"
+    std.json.encode(MessagesBody { model: model.clone(), system: policy.clone(),
+        messages: [Message { role: "user", content: prompt.clone() }] })
+}
+
+fn reply(raw: str) -> str fails { networking.Invalid } {
+    try {
+        let root = networking.response(raw)?
+        let text = ""
+        if root.field("role")?.as_str()? != "assistant" { fail networking.Invalid { reason: "expected an assistant message" } }
+        let stop = root.field("stop_reason")?.as_str()?
+        if stop != "end_turn" && stop != "stop_sequence" {
+            fail networking.Invalid { reason: "Claude did not complete the response" }
+        }
+        networking.read_blocks(root.field("content")?, "text", mut text)?
+        networking.checked_text(move text)?
+    } catch {
+        std.json.Bad { .. } => fail networking.Invalid { reason: "unexpected provider response" }
+        _ => ?
+    }
+}
+
+pub fn send(body: str) -> str needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
+    let raw = networking.post("https://api.anthropic.com/v1/messages", key_name(), body, .Some("anthropic-version: 2026-10-21"))?
+    reply(raw)?
+}

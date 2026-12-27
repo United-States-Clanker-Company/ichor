@@ -1,0 +1,4 @@
+Workspace {
+    members: ["apps/*", "engine/*", "packages/*", "plugins/*", "benchmarks"]
+    toolchain: "0.0.22"
+}

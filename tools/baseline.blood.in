@@ -1,16 +1,24 @@
-namespace flint
+namespace bloodletter
 
-struct Surface { page: Page, width: i64, height: i64, ppm: Vec<u8> }
+@derive(Show)
+struct Invalid { reason: str }
+
+struct Surface { page: flint.Page, width: i64, height: i64, ppm: Vec<u8> }
+
 fn open_surface(html: str, width: i64, height: i64) -> Surface fails { Invalid } {
-    let page = load_page(html)?
-    let _ = layout(mut page, width)
-    let ppm = rasterize(display_list(page, height), width, height)
+    let page = flint.load_page(html) catch { flint.Invalid { reason } => fail Invalid { reason } }
+    let _ = flint.layout(mut page, width)
+    let ppm = flint.rasterize(flint.display_list(page, height), width, height)
     Surface { page, width, height, ppm }
 }
+
 fn Surface.edit(mut s: Surface, index: u64, move text: str) fails { Invalid } {
-    replace_text(mut s.page, index, move text)?
-    let _ = layout(mut s.page, s.width)
+    flint.replace_text(mut s.page, index, move text) catch {
+        flint.Invalid { reason } => fail Invalid { reason }
+    }
+    let _ = flint.layout(mut s.page, s.width)
     s.ppm = []
-    s.ppm = rasterize(display_list(s.page, s.height), s.width, s.height)
+    s.ppm = flint.rasterize(flint.display_list(s.page, s.height), s.width, s.height)
 }
+
 fn Surface.bytes(s: Surface) -> [u8] { s.ppm.view_of() }

@@ -1,4 +1,4 @@
-namespace flint
+namespace bloodletter
 
 test "a later property of equal specificity wins, text inherits only ink and size" {
     let page = load_page(r#"<style>

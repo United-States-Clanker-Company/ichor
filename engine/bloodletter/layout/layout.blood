@@ -1,0 +1,63 @@
+namespace bloodletter
+
+// Origins are deliberately absent. A taller sibling can move a fragment
+// without invalidating any of its own measurements.
+struct Fragment {
+    width: i64 = -1, height: i64 = 0, lines: Vec<str> = [],
+    dirty: bool = true
+}
+
+@derive(Copy)
+pub struct Work { pub measured: u64 = 0, pub reused: u64 = 0 }
+
+fn wrap(text: str, columns: u64) -> Vec<str> {
+    let lines = Vec.new<str>()
+    let line = ""
+    let at = 0u64
+    while at < text.len() {
+        if text.byte(at) <= 32 { at += 1; continue }
+        let start = at
+        while at < text.len() && text.byte(at) > 32 { at += 1 }
+        if !line.is_empty() && line.len() + 1 + at - start > columns {
+            lines.push(move line)
+            line = ""
+        }
+        if !line.is_empty() { line.push(" ") }
+        // A single unbreakable word overflows its line.
+        line.push(text[start..at])
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}
+
+fn measure(nodes: [Node], mut slots: [Fragment], index: u64, width: i64, reuse: bool, mut work: Work) -> i64 {
+    let s = nodes[index].style
+    if s.hidden { return 0 }
+    if reuse && !slots[index].dirty && slots[index].width == width {
+        work.reused += 1
+        return slots[index].height + s.gap
+    }
+    work.measured += 1
+    let inner = std.num.max(0, width - 2 * s.padding)
+    let height = 2 * s.padding
+    let lines = Vec.new<str>()
+    if nodes[index].tag == "#text" {
+        lines = wrap(nodes[index].text, (inner / (6 * s.scale)).to_u64())
+        height += lines.len().to_i64() * 8 * s.scale
+    }
+    for child in nodes[index].children {
+        height += measure(nodes, mut slots, child, inner, reuse, mut work)
+    }
+    slots[index] = Fragment { width, height, lines, dirty: false }
+    height + s.gap
+}
+
+pub fn measure_page(mut page: Page, width: i64, reuse: bool, mut work: Work) -> i64 {
+    measure(page.nodes, mut page.fragments.view_of_mut(), 0, width, reuse, mut work)
+}
+
+pub fn layout(mut page: Page, width: i64) -> Work {
+    let work = Work {}
+    let _ = measure_page(mut page, width, true, mut work)
+    work
+}

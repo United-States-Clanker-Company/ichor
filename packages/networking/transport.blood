@@ -1,0 +1,81 @@
+namespace networking
+
+@derive(Show)
+pub struct Invalid { pub reason: str }
+
+pub fn read_blocks(items: std.json.Cursor, kind: str, mut text: str) fails { std.json.Bad, Invalid } {
+    let blocks = items
+    while blocks.next_elem()? is .Some(block) {
+        let tag = block.field("type")?.as_str()?
+        if tag == "refusal" { fail Invalid { reason: "the provider declined this request" } }
+        if tag == kind {
+            let piece = block.field("text")?.as_str()?
+            if !text.is_empty() { text.push("\n") }
+            text.push(piece)
+        }
+    }
+}
+
+pub fn response(raw: str) -> std.json.Cursor fails { std.json.Bad, Invalid } {
+    let check = std.json.Cursor.new(raw)
+    check.skip_value()?
+    if !check.at_end() { fail Invalid { reason: "trailing data in provider response" } }
+    std.json.Cursor.new(raw)
+}
+
+pub fn checked_text(move text: str) -> str fails { Invalid } {
+    if text.trim().is_empty() { fail Invalid { reason: "the provider returned no answer text" } }
+    // Responses go to the user's terminal. Reject terminal control sequences.
+    for c in text.chars() {
+        if (c < 32 && c != 10 && c != 9) || (c >= 127 && c <= 159) {
+            fail Invalid { reason: "unexpected control character in response" }
+        }
+    }
+    text
+}
+
+fn response_body(response: str, name: str) -> str fails { Invalid } {
+    let n = response.len()
+    if n < 4 || response.byte(n - 4) != 10 { fail Invalid { reason: "missing HTTP status" } }
+    let status = std.num.parse_u64(response[n - 3..]) ?? 0
+    if status == 401 || status == 403 { fail Invalid { reason: "HTTP $status, check $name and model access" } }
+    if status == 429 { fail Invalid { reason: "HTTP 429, check the provider rate limit or quota" } }
+    if status != 200 { fail Invalid { reason: "provider returned HTTP $status" } }
+    response[..n - 4].clone()
+}
+
+// Use the system TLS client. Only the selected key is inherited. Neither
+// credentials nor page text appear in curl's argument list.
+pub fn post(endpoint: str, name: str, body: str, header: Option<str>) -> str
+    needs { std.sys.Env, std.sys.Process } fails { Invalid } {
+    let .Some(key) = std.sys.Env.var_non_empty(name) else {
+        fail Invalid { reason: "set $name to send a request, or append --preview to inspect it offline" }
+    }
+    for c in key.chars() {
+        if c < 33 || c > 126 { fail Invalid { reason: "invalid $name" } }
+    }
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.env = .Some(["ICHOR_KEY=$key"])
+    cmd.args = ["--disable", "--silent", "--proto", "=https", "--connect-timeout", "10",
+        "--max-time", "90", "--max-filesize", "1048576", "--variable", "%ICHOR_KEY",
+        "--expand-header", "Authorization: Bearer {{ICHOR_KEY}}", "--header", "Content-Type: application/json",
+        "--data-binary", "@-", "--write-out", "\n%{http_code}"]
+    if header is .Some(value) {
+        cmd.args.push("--header")
+        cmd.args.push(value.clone())
+    }
+    cmd.args.push(endpoint.clone())
+    try {
+        let child = std.sys.spawn_stdin(cmd)?
+        try { child.write_all(body)? }
+        catch { e => { std.sys.PipeChild.abort(move child); fail e } }
+        child.close_stdin()
+        let result = std.sys.PipeChild.close(move child)?
+        if result.status is .Code(0) { return response_body(result.stdout, name)? }
+        if result.status is .Code(28) { fail Invalid { reason: "provider request timed out" } }
+        fail Invalid { reason: "HTTPS request failed, check connectivity and curl 8.3 or later" }
+    } catch {
+        std.sys.IoError { .. } => fail Invalid { reason: "could not complete request with /usr/bin/curl" }
+        _ => ?
+    }
+}

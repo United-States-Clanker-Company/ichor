@@ -1,6 +1,6 @@
-namespace flint
+namespace headless
 
-priv fn write_bands(fd: std.os.Fd, cmds: [Paint], width: i64, height: i64)
+priv fn write_bands(fd: std.os.Fd, cmds: [bloodletter.Paint], width: i64, height: i64)
     needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write_all(fd, "P6\n$width $height\n255\n")?
     let stride = width * 3
@@ -10,7 +10,7 @@ priv fn write_bands(fd: std.os.Fd, cmds: [Paint], width: i64, height: i64)
     while y < height {
         let n = std.num.min(rows, height - y)
         let band = scratch.slice_mut(0, (n * stride).to_u64())
-        draw_band(cmds, width, y, mut band)
+        bloodletter.draw_band(cmds, width, y, mut band)
         std.sys.Fs.write_all(fd, band)?
         y += n
     }
@@ -18,7 +18,7 @@ priv fn write_bands(fd: std.os.Fd, cmds: [Paint], width: i64, height: i64)
 
 // Preserve Fs.write semantics, including POSIX mode and durable atomic replacement.
 // AtomicFile exposes the owned descriptor for set_file_mode via into_parts.
-fn write_ppm(path: str, cmds: [Paint], width: i64, height: i64)
+fn write_ppm(path: str, cmds: [bloodletter.Paint], width: i64, height: i64)
     needs { std.sys.Fs } fails { std.sys.IoError } {
     if width < 1 || height < 1 || width > 8192 || height > 8192 {
         fail std.sys.io(.Invalid, path)
@@ -58,14 +58,14 @@ fn write_ppm(path: str, cmds: [Paint], width: i64, height: i64)
 }
 
 test "streamed PPM includes the final partial band and pixels spanning boundaries" {
-    let cmds: Vec<Paint> = [
-        Paint { x: 100, y: 2, w: 400, h: 7, color: 0x14b95c },
-        Paint { x: 124, y: 4, w: 32, h: 8, color: 0x003377, text: "x" },
+    let cmds: Vec<bloodletter.Paint> = [
+        bloodletter.Paint { x: 100, y: 2, w: 400, h: 7, color: 0x14b95c },
+        bloodletter.Paint { x: 124, y: 4, w: 32, h: 8, color: 0x003377, text: "x" },
     ]
     provide { std.sys.MemFs } {
         write_ppm("frame.ppm", cmds, 960, 11)?
         let invalid = try write_ppm("frame.ppm", cmds, 0, 12)
         assert invalid.is_err()
-        assert std.sys.Fs.read("frame.ppm")? == rasterize(cmds, 960, 11)
+        assert std.sys.Fs.read("frame.ppm")? == bloodletter.rasterize(cmds, 960, 11)
     }
 }
