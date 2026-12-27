@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 @main
 struct Ichor: App {
@@ -41,6 +42,9 @@ struct Ichor: App {
             }
             CommandGroup(after: .toolbar) {
                 ZoomCommands(tab: browser.selected)
+                Button(browser.chatGPT.toggleTitle) {
+                    browser.chatGPT.isPresented.toggle()
+                }.keyboardShortcut("g", modifiers: [.command, .shift])
                 Button("Ask About Page…") { browser.assistant = browser.selected.frame }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(browser.selected.frame == nil)
@@ -120,31 +124,16 @@ struct BrowserView: View {
     }
 
     var body: some View {
+        @Bindable var chatGPT = browser.chatGPT
         VStack(spacing: 0) {
             tabStrip
             toolbar
             Divider()
-            GeometryReader { area in
-                let width = max(1, min(4096, Int(area.size.width * 100 / CGFloat(tab.zoom))))
-                let target = tab
-                page(target, size: area.size)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .task(id: width) { await target.render(width: width, using: renderer) }
-                    .id(target.revision)
-            }
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { editing = false })
-            .overlay {
-                if dropping {
-                    RoundedRectangle(cornerRadius: 16).stroke(Color.rose, lineWidth: 3).padding(8)
-                        .allowsHitTesting(false)
+            pageArea.frame(minWidth: 300)
+                .inspector(isPresented: $chatGPT.isPresented) {
+                    ChatGPTSidebar(session: chatGPT)
+                        .inspectorColumnWidth(min: 340, ideal: 380, max: 640)
                 }
-            }
-            .dropDestination(for: URL.self) { urls, _ in
-                guard let url = urls.first else { return false }
-                browser.open(url)
-                return true
-            } isTargeted: { dropping = $0 }
         }
         .background(Color.chrome)
         .ignoresSafeArea(.container, edges: .top)
@@ -162,6 +151,30 @@ struct BrowserView: View {
         .alert("Ichor", isPresented: Binding(get: { browser.message != nil }, set: { if !$0 { browser.message = nil } })) {
             Button("OK") { browser.message = nil }
         } message: { Text(browser.message ?? "") }
+    }
+
+    private var pageArea: some View {
+        GeometryReader { area in
+            let width = max(1, min(4096, Int(area.size.width * 100 / CGFloat(tab.zoom))))
+            let target = tab
+            page(target, size: area.size)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .task(id: width) { await target.render(width: width, using: renderer) }
+                .id(target.revision)
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { editing = false })
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 16).stroke(Color.rose, lineWidth: 3).padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            browser.open(url)
+            return true
+        } isTargeted: { dropping = $0 }
     }
 
     private var tabStrip: some View {
@@ -232,6 +245,16 @@ struct BrowserView: View {
             .padding(.horizontal, 9)
             Tool("folder", "Open File") { browser.chooseFile() }
             Tool("sparkles", "Ask About Page") { browser.assistant = tab.frame }.disabled(tab.frame == nil)
+            Button {
+                browser.chatGPT.isPresented.toggle()
+            } label: {
+                ChatGPTMark()
+                    .frame(width: 32, height: 32)
+                    .background(.white.opacity(browser.chatGPT.isPresented ? 0.15 : 0), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(browser.chatGPT.toggleTitle).help(browser.chatGPT.toggleTitle)
             Menu {
                 ZoomCommands(tab: tab)
                 Divider()
@@ -270,5 +293,65 @@ struct BrowserView: View {
                     .frame(minWidth: size.width, minHeight: size.height, alignment: .topLeading)
             }.background(.white)
         }
+    }
+}
+
+private extension ChatGPTSession {
+    var toggleTitle: String { isPresented ? "Hide ChatGPT" : "Show ChatGPT" }
+}
+
+private struct ChatGPTWebView: NSViewRepresentable {
+    let view: WKWebView
+
+    func makeNSView(context: Context) -> WKWebView { view }
+    func updateNSView(_ view: WKWebView, context: Context) {}
+}
+
+private struct ChatGPTMark: View {
+    private static let image = Bundle.main.url(forResource: "ChatGPT", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
+
+    var body: some View {
+        if let image = Self.image {
+            Image(nsImage: image).resizable().frame(width: 19, height: 19).accessibilityHidden(true)
+        }
+    }
+}
+
+private struct ChatGPTSidebar: View {
+    let session: ChatGPTSession
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                ChatGPTMark().padding(.trailing, 4)
+                Text("ChatGPT").font(.system(size: 14, weight: .semibold))
+                Spacer()
+                if case .loading = session.status { ProgressView().controlSize(.small).padding(.trailing, 6) }
+                Tool("house", "ChatGPT Home", action: session.goHome)
+                Tool("arrow.clockwise", "Reload ChatGPT", action: session.reload)
+                Tool("xmark", "Close ChatGPT") { session.isPresented = false }
+            }
+            .padding(.leading, 8).frame(height: 42)
+            ZStack {
+                if let view = session.webView {
+                    ChatGPTWebView(view: view)
+                }
+                if case .failed(let message) = session.status {
+                    ContentUnavailableView {
+                        Label("Can’t open ChatGPT", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Try Again", action: session.reload)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(hex: 0x141418))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .padding([.horizontal, .bottom], 8)
+        .background(Color.chrome)
     }
 }

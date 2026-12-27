@@ -15,6 +15,22 @@ struct DesktopTests {
 
         let browser = Browser()
         let tab = browser.selected
+        precondition(!browser.chatGPT.isPresented && browser.chatGPT.webView == nil)
+        precondition(ChatGPTSession.home.absoluteString == "https://chatgpt.com/")
+        for address in ["https://chatgpt.com/c/123", "https://auth.openai.com/log-in"] {
+            precondition(ChatGPTSession.destination(for: URL(string: address)!, clicked: false) == .sidebar)
+        }
+        for address in ["https://example.org", "https://chatgpt.com.example.org", "http://chatgpt.com",
+                        "https://chatgpt.com:8443"] {
+            let url = URL(string: address)!
+            precondition(ChatGPTSession.destination(for: url, clicked: true) == .browser)
+            precondition(ChatGPTSession.destination(for: url, clicked: false) == .blocked)
+        }
+        for address in ["file:///tmp/page.html", "ichor://start", "https://example.org@chatgpt.com"] {
+            precondition(ChatGPTSession.destination(for: URL(string: address)!, clicked: true) == .blocked)
+        }
+        print("ChatGPT sidebar starts offline and restricts top-level navigation")
+
         for address in ["https://example.invalid", "file://remote.invalid/page.html"] {
             browser.address = address
             browser.submit()
@@ -73,6 +89,7 @@ struct DesktopTests {
         active.back()
         await active.render(width: 200, using: renderer)
         precondition(active.frame?.page.url == page && active.frame?.image.width == 200)
+        precondition(browser.chatGPT.webView == nil)
         print("Desktop navigation, rendering, snapshots, both previews and error recovery passed")
     }
 }

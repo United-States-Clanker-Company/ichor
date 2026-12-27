@@ -1,6 +1,6 @@
 # Ichor
 
-Ichor is a native macOS browser for trusted local HTML files. **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood), renders pages offline. The desktop app and headless CLI can both [ask ChatGPT or Claude about a page](#ask-chatgpt-or-claude-about-a-page). General web browsing and JavaScript are still planned.
+Ichor is a native macOS browser for trusted local HTML files. **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood), renders pages offline. The desktop app can open a [ChatGPT sidebar](#chatgpt-sidebar). The desktop app and headless CLI can both [ask ChatGPT or Claude about a page](#ask-chatgpt-or-claude-about-a-page). General web browsing and JavaScript in Bloodletter are still planned.
 
 Bloodletter parses a [small markup and CSS subset](#fixture-language), lays out blocks and draws RGB pixels. It can run independently of Ichor. The [engine design](docs/DESIGN.md) separates the working renderer from plans for scripting, isolation and compositing.
 
@@ -24,9 +24,20 @@ The build signs a local app bundle and includes the Blood renderer and three sam
 | Back or forward | ⌘[ or ⌘] |
 | Reload from disk | ⌘R |
 | Export the full rendered page as PNG | ⌘S |
+| Show or hide ChatGPT | ⇧⌘G |
 | Ask about the page | ⇧⌘K |
 
 Use the View menu to zoom. Resizing and zooming reflow the loaded snapshot. Reload to see changes on disk. The PNG contains the full page at its current layout width, up to 4,096 pixels.
+
+### ChatGPT sidebar
+
+Click the ChatGPT icon next to the sparkles or press **⇧⌘G** on any tab, including the start page. Ichor opens [ChatGPT](https://chatgpt.com/) in a resizable pane on the right. You can sign in there without an API key. Ichor uses its own WebKit session, separate from Chrome.
+
+Drag the divider to resize the pane. The house and reload buttons in its header control ChatGPT. Closing the pane hides it. Reopen it to resume the same conversation, even after switching tabs. To sign out, use ChatGPT’s account menu.
+
+Ichor connects to ChatGPT when you first open the pane. It never attaches your local page automatically. To ask about a page snapshot, use the separate **Ask About Page** command.
+
+### Ask About Page
 
 The sparkles button opens the assistant panel. **Preview Request** shows the outgoing JSON locally. **Send** shares the question and rendered text, including text below the fold, with the selected provider. Both actions use the same loaded snapshot. Provider or question changes clear the preview. For live use, launch `.build/Ichor.app/Contents/MacOS/Ichor` from a shell that has the corresponding API key below. API charges may apply.
 
@@ -123,7 +134,7 @@ Each package has its own manifest and version. The root workspace resolves local
 
 ## Verification
 
-On macOS, run `tools/check-desktop.sh` to build and verify the signed bundle, render its examples and test navigation, snapshots, error recovery and both offline previews against the bundled helper.
+On macOS, run `tools/check-desktop.sh` to build and verify the signed bundle, render its examples and test navigation, snapshots, error recovery, sidebar link handling and both offline previews. The tests run without contacting ChatGPT.
 
 Run `tools/check.sh` with Blood, Python 3 and unzip on your PATH. It checks and tests the workspace, builds the CLI and tests Bloodletter in isolation. It also compares pixels, diagnostics, a three-frame stream and both preview bodies against the [pre-migration CLI](tests/visual/baselines/Flint-0.3.0.zip). The plugin integration test uses loopback only.
 

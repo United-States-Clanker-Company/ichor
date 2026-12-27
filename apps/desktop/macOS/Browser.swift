@@ -114,6 +114,7 @@ struct Frame: Identifiable {
     var focusRequest = 0
     var message: String?
     var assistant: Frame?
+    let chatGPT = ChatGPTSession()
 
     init() {
         let first = Tab()

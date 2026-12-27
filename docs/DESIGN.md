@@ -8,7 +8,7 @@
 
 The proposed Bloodletter engine owns navigation policy, resource scheduling, HTML and CSS processing, the DOM, JavaScript execution, layout, hit testing, painting and composition. The embedding application owns windows, tabs, the address bar, history UI and user permission prompts. A host can be a headless test runner or a native app. It supplies surfaces and input without exposing window handles to page code.
 
-Use native adapters for the OS sandbox, authenticated transport, font services, graphics drivers, audio and platform accessibility. The macOS app currently displays CPU-rendered pixels. Metal and system font shaping are future work. Maintain CPU rendering for tests and fallback. Keep the portable algorithms and the JavaScript VM in Blood. There is no dependency on Blink, WebKit, Gecko, V8 or a web view.
+Use native adapters for the OS sandbox, authenticated transport, font services, graphics drivers, audio and platform accessibility. The macOS app currently displays CPU-rendered pixels. Metal and system font shaping are future work. Maintain CPU rendering for tests and fallback. Keep the portable algorithms and the JavaScript VM in Blood. Bloodletter has no dependency on Blink, WebKit, Gecko, V8 or a web view.
 
 ```text
 Host application
@@ -37,6 +37,8 @@ The [SwiftUI window](../apps/desktop/macOS/Ichor.swift) owns tabs and local navi
 The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a bounded document on stdin to the [Blood helper](../apps/desktop/main.blood). The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This process boundary provides no OS sandbox. Open only trusted files.
 
 For page questions the same helper takes the displayed snapshot and width. Preview and send are separate actions. Only send receives the selected provider's API key. The page's file path stays in the host.
+
+The window owns one [ChatGPT session](../apps/desktop/macOS/ChatGPT.swift). It creates a WebKit view the first time the user opens the sidebar. The view stays alive across tab changes and while hidden. It receives no local page data or plugin credentials. Top-level navigation stays on ChatGPT and sign-in hosts. Clicking other web links opens them in the default browser. The bundled [ChatGPT icon](../apps/desktop/macOS/Artwork/ChatGPT.png) is the [site favicon](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png).
 
 ### Proposed host contract
 

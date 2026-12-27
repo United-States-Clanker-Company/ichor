@@ -7,6 +7,9 @@ struct StartPage: View {
 
     var body: some View {
         GeometryReader { area in
+            let compact = area.size.width < 600
+            let samples = compact ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 18))
+            let card = compact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 10))
             ScrollView {
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
@@ -18,29 +21,33 @@ struct StartPage: View {
                         HStack(spacing: 14) {
                             Image(systemName: "folder").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.rose)
                             Text("Open a local HTML file").font(.system(size: 16, weight: .medium))
-                            Spacer()
-                            Text("⌘ O").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 7).padding(.vertical, 4)
-                                .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                                .lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
+                            Spacer(minLength: 0)
+                            if area.size.width >= 400 {
+                                Text("⌘ O").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7).padding(.vertical, 4)
+                                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                            }
                         }
                         .padding(.horizontal, 19).frame(maxWidth: 482).frame(height: 55)
                         .background(Color(hex: overOpen ? 0x30282F : 0x242229), in: RoundedRectangle(cornerRadius: 16))
                         .overlay(RoundedRectangle(cornerRadius: 16).stroke(overOpen ? Color.rose.opacity(0.65) : .white.opacity(0.15)))
                         .shadow(color: .black.opacity(0.22), radius: 16, y: 6)
                     }
-                    .buttonStyle(.plain).onHover { overOpen = $0 }.padding(.top, 31)
-                    Text("or drop a file anywhere").font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 12)
+                    .buttonStyle(.plain).onHover { overOpen = $0 }.padding(.top, compact ? 20 : 31)
+                    Text("or drop a file on this page").font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 12)
                     Text("Sample pages").font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 56).padding(.bottom, 15)
-                    HStack(spacing: 18) {
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, compact ? 30 : 56).padding(.bottom, 15)
+                    samples {
                         ForEach(Sample.allCases, id: \.self) { sample in
                             Button {
                                 guard let url = sample.url
                                 else { browser.message = "This sample is missing from the app."; return }
                                 browser.open(url)
                             } label: {
-                                VStack(alignment: .leading, spacing: 10) {
+                                card {
                                     Cover(sample: sample).aspectRatio(2.05, contentMode: .fit)
+                                        .frame(width: compact ? 86 : nil)
                                         .clipShape(RoundedRectangle(cornerRadius: 13))
                                         .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(hover == sample ? 0.5 : 0.1)))
                                     HStack {
@@ -55,7 +62,7 @@ struct StartPage: View {
                         }
                     }
                 }
-                .frame(maxWidth: 738).padding(.horizontal, 40).padding(.vertical, 36)
+                .frame(maxWidth: compact ? 482 : 738).padding(.horizontal, compact ? 20 : 40).padding(.vertical, compact ? 20 : 36)
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
             }
         }

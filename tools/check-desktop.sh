@@ -6,9 +6,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app=.build/Ichor.app/Contents
 engine="$app/MacOS/Bloodletter"
+test -s "$app/Resources/ChatGPT.png"
 xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" \
     apps/desktop/macOS/Browser.swift apps/desktop/macOS/Renderer.swift \
-    tests/integration/DesktopTests.swift -o "$work/test"
+    apps/desktop/macOS/ChatGPT.swift tests/integration/DesktopTests.swift -o "$work/test"
 "$work/test" "$engine"
 for page in "$app"/Resources/Examples/*.html; do
     "$engine" render 960 < "$page" > "$work/frame.ppm"
