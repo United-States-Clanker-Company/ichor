@@ -1,10 +1,10 @@
 # Ichor
 
-Ichor is a native macOS browser for trusted local HTML files. **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood), renders pages offline. The desktop app can open a [ChatGPT sidebar](#chatgpt-sidebar). The desktop app and headless CLI can both [ask ChatGPT or Claude about a page](#ask-chatgpt-or-claude-about-a-page). General web browsing and JavaScript in Bloodletter are still planned.
+Ichor is a native macOS browser for trusted local HTML files. **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood), renders pages offline.
 
-Bloodletter parses a [small markup and CSS subset](#fixture-language), lays out blocks and draws RGB pixels. It can run independently of Ichor. The [engine design](docs/DESIGN.md) separates the working renderer from plans for scripting, isolation and compositing.
+**[Run on macOS](#run-the-desktop-app)** · [Use the CLI](#run-the-headless-cli) · [Explore Bloodletter](docs/DESIGN.md)
 
-[![A local HTML page rendered by Bloodletter, with a green headline and a station report](examples/field.png)](examples/field.html)
+![Ichor’s Etching start page with a moonlit castle, three sample pages and the ChatGPT sidebar open on the right](docs/ichor.webp)
 
 ## Run the desktop app
 
@@ -15,7 +15,9 @@ tools/build-desktop.sh
 open .build/Ichor.app
 ```
 
-The build signs a local app bundle and includes the Blood renderer and three sample pages. Try **Blue Orbit** to see scrolling, or drop a trusted HTML file on the page. Ichor accepts absolute paths, paths beginning with `~/` and local `file:` URLs. Pages must fit the [supported subset](#fixture-language), 64 KiB source limit and 8,192 pixel height limit.
+The build signs a local app bundle with Bloodletter and three sample pages. Open **Blue Orbit** from the Etching start page to try scrolling and zooming, or drop a trusted HTML file onto the window. Press **⇧⌘G** to open the [ChatGPT sidebar](#chatgpt-sidebar) beside the page.
+
+Ichor accepts absolute paths, paths beginning with `~/` and local `file:` URLs. Bloodletter supports a [small subset of HTML and CSS](#fixture-language). Pages can contain up to 64 KiB of source and render up to 8,192 pixels tall. General web browsing and JavaScript are still planned.
 
 | Action | Shortcut |
 |---|---|
@@ -39,7 +41,7 @@ Ichor connects to ChatGPT when you first open the pane. It never attaches your l
 
 ### Ask About Page
 
-The sparkles button opens the assistant panel. **Preview Request** shows the outgoing JSON locally. **Send** shares the question and rendered text, including text below the fold, with the selected provider. Both actions use the same loaded snapshot. Provider or question changes clear the preview. For live use, launch `.build/Ichor.app/Contents/MacOS/Ichor` from a shell that has the corresponding API key below. API charges may apply.
+Use the sparkles button to [ask ChatGPT or Claude about a page](#ask-chatgpt-or-claude-about-a-page). **Preview Request** shows the outgoing JSON locally. **Send** shares the question and rendered text, including text below the fold, with the selected provider. Both actions use the same loaded snapshot. Provider or question changes clear the preview. For live use, launch `.build/Ichor.app/Contents/MacOS/Ichor` from a shell that has the corresponding API key below. API charges may apply.
 
 ## Run the headless CLI
 
@@ -51,7 +53,9 @@ blood test
 blood run headless.main
 ```
 
-The default input is [field.html](examples/field.html). The output is `frame.ppm`, a 960 × 600 binary PPM. On macOS, `sips -s format png frame.ppm --out frame.png` converts it for easy viewing.
+The CLI runs Bloodletter without opening the desktop app. By default it renders [field.html](examples/field.html) to `frame.ppm`, a 960 × 600 binary PPM. On macOS, `sips -s format png frame.ppm --out frame.png` converts it for easy viewing.
+
+[![Bloodletter’s rendering of After the Last Train, with a green headline and a station report](examples/field.png)](examples/field.html)
 
 ## Ask ChatGPT or Claude about a page
 
