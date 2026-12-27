@@ -13,3 +13,5 @@
 .kevbot/
 /.build/
 __pycache__/
+/.vercel/
+/.env*.local
