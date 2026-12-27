@@ -1,0 +1,88 @@
+namespace bloodletter
+
+/// A sheet for export, by default US Letter. Its text area is what the margins leave.
+@derive(Copy)
+pub struct Sheet { width: i64 = 626688, height: i64 = 811008, margin: i64 = 61440 }
+
+priv fn read_number(mut p: std.json.Pull, least: f64, most: f64) -> f64 fails { Refused } {
+    let v = try { p.read_f64()? } catch { e => fail wrong(e) }
+    if !(v >= least && v <= most) { fail malformed("layout setting $v is outside $least to $most") }
+    v
+}
+
+priv fn read_length(mut p: std.json.Pull, least: f64, most: f64) -> i64 fails { Refused } {
+    (read_number(mut p, least, most)? * POINT.to_f64() + 0.5).to_i64()
+}
+
+priv fn read_colors(mut p: std.json.Pull, mut colors: [i64; 8]) fails { Refused } {
+    let seen = 0u64
+    enter_object(mut p)?
+    while next_key(mut p, ["paper", "ink", "muted", "link", "rule", "code_ink", "code_paper", "mark"], mut seen)?
+        is .Some(key) {
+        let text = read_text(mut p)?
+        let d: [u8] = text
+        if d.len() != 7 || d[0] != '#' { fail malformed("expected a color such as #1C1917") }
+        let value = 0i64
+        for c in d[1..] {
+            let digit = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+                else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { fail malformed("expected a color such as #1C1917") }
+            value = value * 16 + digit.to_i64()
+        }
+        colors[key] = value
+    }
+}
+
+priv fn open_settings(json: [u8]) -> std.json.Pull fails { Refused } {
+    if json.len() > 4096 { fail over_limit("layout settings are larger than 4 KiB") }
+    try { std.bytes.validate_utf8(json)? } catch { std.Malformed { .. } => fail malformed("layout settings are not UTF-8") }
+    let p = std.json.Pull.new(json)
+    enter_object(mut p)?
+    p
+}
+
+pub fn decode_settings(json: [u8]) -> Settings fails { Refused } {
+    let p = open_settings(json)?
+    let s = Settings {}
+    let seen = 0u64
+    while next_key(mut p, ["width", "scale", "size", "measure", "margin", "leading", "colors"], mut seen)?
+        is .Some(key) {
+        match key {
+            0 => s.width = read_length(mut p, 100.0, 4096.0)?,
+            1 => s.scale = (read_number(mut p, 0.5, 4.0)? * 1000.0 + 0.5).to_i64(),
+            2 => s.size = read_length(mut p, 8.0, 64.0)?,
+            3 => s.measure = read_length(mut p, 100.0, 4096.0)?,
+            4 => s.margin = read_length(mut p, 0.0, 512.0)?,
+            5 => s.leading = (read_number(mut p, 1.0, 3.0)? * 1000.0 + 0.5).to_i64(),
+            _ => read_colors(mut p, mut s.colors)?
+        }
+    }
+    if !p.at_end() { fail malformed("layout settings have trailing bytes") }
+    if seen & 1 == 0 { fail malformed("layout needs a width") }
+    s
+}
+
+/// Reads export settings and returns the sheet with the layout that fills it.
+pub fn decode_sheet(json: [u8]) -> (Sheet, Settings) fails { Refused } {
+    let p = open_settings(json)?
+    let sheet = Sheet {}
+    let s = Settings { size: 11 * POINT, leading: 1500, margin: 0 }
+    s.colors[0] = 0xFFFFFF
+    let seen = 0u64
+    while next_key(mut p, ["page_width", "page_height", "margin", "size", "leading", "colors"], mut seen)?
+        is .Some(key) {
+        match key {
+            0 => sheet.width = read_length(mut p, 200.0, 4096.0)?,
+            1 => sheet.height = read_length(mut p, 200.0, 4096.0)?,
+            2 => sheet.margin = read_length(mut p, 0.0, 512.0)?,
+            3 => s.size = read_length(mut p, 8.0, 64.0)?,
+            4 => s.leading = (read_number(mut p, 1.0, 3.0)? * 1000.0 + 0.5).to_i64(),
+            _ => read_colors(mut p, mut s.colors)?
+        }
+    }
+    if !p.at_end() { fail malformed("export settings have trailing bytes") }
+    s.width = sheet.width - 2 * sheet.margin
+    s.measure = s.width
+    s.tallest = sheet.height - 2 * sheet.margin
+    if s.width < 100 * POINT || s.tallest < 100 * POINT { fail malformed("export margins leave no room for text") }
+    (sheet, s)
+}

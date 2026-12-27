@@ -1,0 +1,242 @@
+namespace bloodletter
+
+const UNDERLINE: u64 = 128
+// Rounding each advance can carry a full line a hair past its column.
+const SLACK: i64 = 16
+const MAX_LINES: u64 = 400000
+const MAX_FRAGS: u64 = 1000000
+
+@derive(Copy)
+struct Broken { frags: Range, indent: i64 }
+
+/// How a run of text fills its lines. `keep` leaves long words whole, which measures them.
+@derive(Copy)
+struct Fill { width: i64, pre: bool = false, keep: bool = false, hang: i64 = 0, tab: i64 = 0 }
+
+struct Breaker {
+    lines: Vec<Broken> = [], space: Vec<Frag> = [], word: Vec<Frag> = [], from: u64 = 0,
+    pen: Pen = Pen {}, trail: i64 = 0, indent: i64 = 0, widest: i64 = 0, missing: u64 = 0
+}
+
+fn Scene.style(mut out: Scene, style: TextStyle) -> u64 {
+    for i in 0..out.styles.len() {
+        let s = out.styles[i]
+        if s.role == style.role && s.size == style.size && s.rise == style.rise && s.tint == style.tint &&
+            s.marks == style.marks { return i }
+    }
+    out.styles.push(style)
+    out.styles.len() - 1
+}
+
+fn span_style(base: TextStyle, span: Span) -> TextStyle {
+    let s = base
+    if span.marks & CODE != 0 {
+        s.role = MONO
+        s.size = base.size * 86 / 100
+        s.tint = .CodeInk
+    } else {
+        let bold = base.role == BOLD || base.role == BOLD_ITALIC || span.marks & STRONG != 0
+        let italic = base.role == ITALIC || base.role == BOLD_ITALIC || span.marks & EM != 0
+        if base.role != DISPLAY && base.role != MONO {
+            s.role = if bold && italic { BOLD_ITALIC } else if bold { BOLD } else if italic { ITALIC } else { REGULAR }
+        }
+    }
+    if span.marks & SUP != 0 {
+        s.rise = base.size * 34 / 100
+        s.size = s.size * 72 / 100
+    } else if span.marks & SUB != 0 {
+        s.rise = 0 - base.size * 16 / 100
+        s.size = s.size * 72 / 100
+    }
+    s.marks = span.marks & (CODE | MARK | STRIKE)
+    if span.link != NO_LINK {
+        s.tint = .Link
+        s.marks |= UNDERLINE
+    }
+    s
+}
+
+priv fn extends(last: Frag, next: Frag) -> bool {
+    last.text.to == next.text.from && last.style == next.style && last.link == next.link
+}
+
+priv fn append_piece(mut list: Vec<Frag>, piece: Frag) {
+    let n = list.len()
+    if n > 0 && extends(list[n - 1], piece) { list[n - 1].text.to = piece.text.to } else { list.push(piece) }
+}
+
+// Sets a piece at the pen. A piece that continues the last fragment joins it, which keeps kerning.
+priv fn Scene.set(mut out: Scene, mut fonts: Fonts, piece: Frag, tab: i64) {
+    let n = out.frags.len()
+    let style = out.styles[piece.style]
+    let joined = n > out.b.from && extends(out.frags[n - 1], piece)
+    if !joined { out.b.pen = Pen { x: out.b.pen.x } }
+    let x = out.b.pen.x
+    let lost = 0u64
+    let at = piece.text.from
+    while at < piece.text.to {
+        let before = out.b.pen.x
+        let g = fonts.step(out.text.view_of(), mut at, style, tab, mut out.b.pen)
+        if is_hanging(g.c) { out.b.trail += out.b.pen.x - before } else if g.end > g.x { out.b.trail = 0 }
+        if g.found { continue }
+        lost += 1
+        if out.unknown.len() < 64 && !out.unknown.contains(g.c) { out.unknown.push(g.c) }
+    }
+    out.b.missing += lost
+    if joined {
+        out.frags[n - 1].text.to = piece.text.to
+        out.frags[n - 1].width = out.b.pen.x - out.frags[n - 1].x
+    } else {
+        out.frags.push(Frag { x, width: out.b.pen.x - x, ..piece })
+    }
+}
+
+@derive(Copy)
+priv struct Mark { frags: u64, last: Option<Frag>, pen: Pen, trail: i64, missing: u64 }
+
+priv fn Scene.mark(out: Scene) -> Mark {
+    let n = out.frags.len()
+    let last: Option<Frag> = if n > out.b.from { .Some(out.frags[n - 1]) } else { .None }
+    Mark { frags: n, last, pen: out.b.pen, trail: out.b.trail, missing: out.b.missing }
+}
+
+priv fn Scene.rewind(mut out: Scene, m: Mark) {
+    out.frags.truncate(m.frags)
+    if m.last is .Some(frag) { out.frags[m.frags - 1] = frag }
+    out.b.pen = m.pen
+    out.b.trail = m.trail
+    out.b.missing = m.missing
+}
+
+priv fn Scene.overflows(out: Scene, fill: Fill) -> bool {
+    out.b.pen.x - out.b.trail > fill.width - out.b.indent + SLACK
+}
+
+priv fn Scene.end_line(mut out: Scene, fill: Fill, hard: bool) fails { Refused } {
+    let to = out.frags.len()
+    if out.lines.len() + out.b.lines.len() >= MAX_LINES || to >= MAX_FRAGS {
+        fail over_limit("document sets more lines than the layout limit")
+    }
+    out.b.widest = std.num.max(out.b.widest, out.b.indent + out.b.pen.x)
+    out.b.lines.push(Broken { frags: Range { from: out.b.from, to }, indent: out.b.indent })
+    out.b.from = to
+    out.b.pen = Pen {}
+    out.b.trail = 0
+    out.b.indent = if hard { 0 } else { fill.hang }
+}
+
+priv fn Scene.add_word(mut out: Scene, mut fonts: Fonts, fill: Fill) fails { Refused } {
+    if out.b.word.is_empty() { return }
+    let word = std.mem.take(mut out.b.word)
+    let space = std.mem.take(mut out.b.space)
+    let start = out.mark()
+    let filled = start.frags > out.b.from
+    if filled || fill.pre { for piece in space { out.set(mut fonts, piece, fill.tab) } }
+    let after_space = out.mark()
+    for piece in word { out.set(mut fonts, piece, fill.tab) }
+    if out.overflows(fill) {
+        // Leading spaces in code are content, so they stay when the word moves down.
+        let holds = filled || after_space.frags > out.b.from
+        out.rewind(if filled { start } else { after_space })
+        if holds { out.end_line(fill, false)? }
+        let fresh = out.mark()
+        for piece in word { out.set(mut fonts, piece, fill.tab) }
+        if out.overflows(fill) && !fill.keep {
+            out.rewind(fresh)
+            for piece in word { out.split_word(mut fonts, piece, fill)? }
+        }
+    }
+    word.clear()
+    space.clear()
+    out.b.word = move word
+    out.b.space = move space
+}
+
+// A word wider than the line breaks between characters rather than leaving the column.
+priv fn Scene.split_word(mut out: Scene, mut fonts: Fonts, piece: Frag, fill: Fill) fails { Refused } {
+    let at = piece.text.from
+    let units = piece.units
+    while at < piece.text.to {
+        let from = at
+        let first = units
+        units += if next_char(out.text.view_of(), mut at) > 0xFFFF { 2 } else { 1 }
+        while at < piece.text.to {
+            let next = at
+            let c = next_char(out.text.view_of(), mut next)
+            if !(break_class(c) is .Attach) && !is_invisible(c) { break }
+            at = next
+            units += if c > 0xFFFF { 2 } else { 1 }
+        }
+        let part = Frag { text: Range { from, to: at }, units: first, ..piece }
+        let before = out.mark()
+        out.set(mut fonts, part, fill.tab)
+        if out.overflows(fill) && before.frags > out.b.from {
+            out.rewind(before)
+            out.end_line(fill, false)?
+            out.set(mut fonts, part, fill.tab)
+        }
+    }
+}
+
+/// Breaks spans into lines, leaving them in `out.b.lines`, and returns the widest line.
+/// Runs of white space collapse unless `fill.pre` is set. A newline always ends the line.
+fn Scene.fill(mut out: Scene, mut fonts: Fonts, spans: [Span], base: TextStyle, fill: Fill) -> i64
+    fails { Refused } {
+    out.b.lines.clear()
+    out.b.space.clear()
+    out.b.word.clear()
+    out.b.from = out.frags.len()
+    out.b.pen = Pen {}
+    out.b.trail = 0
+    out.b.indent = 0
+    out.b.widest = 0
+    out.b.missing = 0
+    let lead: Option<Break> = .None
+    let last: Option<Break> = .None
+    for span in spans {
+        let style = out.style(span_style(base, span))
+        let at = span.text.from
+        let units = span.units
+        while at < span.text.to {
+            let from = at
+            let c = next_char(out.text.view_of(), mut at)
+            let size = if c > 0xFFFF { 2u64 } else { 1u64 }
+            let piece = Frag { x: 0, width: 0, text: Range { from, to: at }, units, style, link: span.link }
+            units += size
+            if c == 10 {
+                out.add_word(mut fonts, fill)?
+                out.b.space.clear()
+                out.end_line(fill, true)?
+                last = .None
+                lead = .None
+                continue
+            }
+            if c == 32 || c == 9 {
+                out.add_word(mut fonts, fill)?
+                last = .None
+                lead = .None
+                if fill.pre { append_piece(mut out.b.space, piece) }
+                else if out.b.space.is_empty() && c == 32 { out.b.space.push(piece) }
+                else if out.b.space.is_empty() {
+                    // A collapsed tab draws as the space it stands for.
+                    out.b.space.push(Frag { text: out.blank, ..piece })
+                }
+                continue
+            }
+            let class = break_class(c)
+            if last is .Some(before) {
+                if may_break(lead, before, class) { out.add_word(mut fonts, fill)? }
+                if !(class is .Attach) { lead = last }
+            }
+            if !(class is .Attach) || last.is_none() { last = .Some(class) }
+            append_piece(mut out.b.word, piece)
+        }
+    }
+    out.add_word(mut fonts, fill)?
+    if fill.pre {
+        let space = std.mem.take(mut out.b.space)
+        for piece in space { out.set(mut fonts, piece, fill.tab) }
+    }
+    if out.frags.len() > out.b.from { out.end_line(fill, true)? }
+    out.b.widest
+}

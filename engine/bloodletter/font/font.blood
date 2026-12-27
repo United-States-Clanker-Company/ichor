@@ -1,0 +1,383 @@
+namespace bloodletter
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { Malformed, Unsupported, Limit }
+
+/// Why a font, picture or document was turned away. `Unsupported` input is valid but
+/// cannot be drawn faithfully here.
+@derive(Show)
+pub struct Refused { pub kind: Refusal, pub reason: str }
+
+fn malformed(reason: str) -> Refused { Refused { kind: .Malformed, reason: reason.clone() } }
+fn unsupported(reason: str) -> Refused { Refused { kind: .Unsupported, reason: reason.clone() } }
+fn over_limit(reason: str) -> Refused { Refused { kind: .Limit, reason: reason.clone() } }
+
+@derive(Copy)
+struct FontTable { at: u64 = 0, len: u64 = 0 }
+
+const QUICK: u64 = 0x250
+const ASCII: u64 = 128
+const UNSET: i16 = -32768
+
+/// A TrueType font read in place. Every offset is checked when the font is opened or
+/// when it is followed, because font bytes are untrusted.
+struct Font {
+    data: Vec<u8>, units: i64, ascent: i64, descent: i64, glyphs: u64,
+    long_loca: bool, loca: FontTable, glyf: FontTable, hmtx: FontTable, metrics: u64,
+    cmap: FontTable, cmap_format: u64, kerns: Vec<u64>, marks: Vec<u64>,
+    quick: Vec<u16>, pairs: Vec<i16>,
+    // Per glyph: 0 unchecked, 1 drawable, 2 damaged.
+    usable: Vec<u8>
+}
+
+// Out-of-range reads are zero. Callers validate a structure's extent before relying on it.
+@inline
+fn be16(d: [u8], at: u64) -> u64 {
+    if at + 2 > d.len() { return 0 }
+    d[at].to_u64() << 8 | d[at + 1].to_u64()
+}
+
+@inline
+fn be32(d: [u8], at: u64) -> u64 { be16(d, at) << 16 | be16(d, at + 2) }
+
+@inline
+fn signed16(v: u64) -> i64 { if v >= 0x8000 { v.to_i64() - 0x10000 } else { v.to_i64() } }
+
+fn font_table(d: [u8], tag: str) -> FontTable fails { Refused } {
+    let count = be16(d, 4)
+    for i in 0..count {
+        let at = 12 + i * 16
+        if at + 16 > d.len() { fail malformed("font directory is truncated") }
+        if std.bytes.cmp(d[at..at + 4], tag) != std.Ordering.Equal { continue }
+        let table = FontTable { at: be32(d, at + 8), len: be32(d, at + 12) }
+        if table.at + table.len > d.len() { fail malformed("font table $tag is out of range") }
+        return table
+    }
+    FontTable {}
+}
+
+fn required_table(d: [u8], tag: str, least: u64) -> FontTable fails { Refused } {
+    let table = font_table(d, tag)?
+    if table.at == 0 || table.len < least { fail malformed("font has no usable $tag table") }
+    table
+}
+
+fn open_font(move data: Vec<u8>) -> Font fails { Refused } {
+    let d = data.view_of()
+    let version = be32(d, 0)
+    if d.len() < 12 || (version != 0x00010000 && version != 0x74727565) {
+        fail unsupported("expected a TrueType font with glyf outlines")
+    }
+    let head = required_table(d, "head", 54)?
+    let hhea = required_table(d, "hhea", 36)?
+    let maxp = required_table(d, "maxp", 6)?
+    let hmtx = required_table(d, "hmtx", 4)?
+    let loca = required_table(d, "loca", 4)?
+    let glyf = required_table(d, "glyf", 1)?
+    let units = be16(d, head.at + 18).to_i64()
+    let ascent = signed16(be16(d, hhea.at + 4))
+    let descent = 0 - signed16(be16(d, hhea.at + 6))
+    if units < 16 || units > 16384 || ascent < 1 || ascent > 4 * units || descent < 0 || descent > 4 * units {
+        fail malformed("font metrics are out of range")
+    }
+    let glyphs = be16(d, maxp.at + 4)
+    let metrics = be16(d, hhea.at + 34)
+    let long_loca = be16(d, head.at + 50) != 0
+    let entry = if long_loca { 4u64 } else { 2u64 }
+    if glyphs == 0 || metrics == 0 || metrics > glyphs || hmtx.len < metrics * 4 + (glyphs - metrics) * 2 ||
+        loca.len < (glyphs + 1) * entry { fail malformed("font glyph tables disagree") }
+    let (cmap, cmap_format) = find_cmap(d)?
+    let kerns = positioning(d, "kern", 2)?
+    let marks = positioning(d, "mark", 4)?
+    let font = Font {
+        data: move data, units, ascent, descent, glyphs, long_loca, loca, glyf, hmtx, metrics,
+        cmap, cmap_format, kerns, marks, quick: [], pairs: [], usable: []
+    }
+    font.usable.resize_u8(glyphs, 0)
+    font.quick = [font.find_glyph(c.to_u32()).to_u16() for c in 0..QUICK]
+    font.pairs.reserve(ASCII * ASCII)
+    for _ in 0..ASCII * ASCII { font.pairs.push(UNSET) }
+    font
+}
+
+fn find_cmap(d: [u8]) -> (FontTable, u64) fails { Refused } {
+    let table = required_table(d, "cmap", 4)?
+    let best = FontTable {}
+    let format = 0u64
+    for i in 0..be16(d, table.at + 2) {
+        let record = table.at + 4 + i * 8
+        if record + 8 > table.at + table.len { fail malformed("font cmap is truncated") }
+        let platform = be16(d, record)
+        let encoding = be16(d, record + 2)
+        if platform != 0 && !(platform == 3 && (encoding == 1 || encoding == 10)) { continue }
+        let offset = be32(d, record + 4)
+        if offset + 8 > table.len { fail malformed("font cmap is truncated") }
+        let at = table.at + offset
+        let kind = be16(d, at)
+        if kind == 4 && format != 12 {
+            let len = be16(d, at + 2)
+            let half = be16(d, at + 6)
+            if half % 2 != 0 || half == 0 || offset + len > table.len || 16 + half * 4 > len {
+                fail malformed("font cmap format 4 is out of range")
+            }
+            best = FontTable { at, len: table.len - offset }
+            format = 4
+        }
+        if kind == 12 {
+            let len = be32(d, at + 4)
+            let groups = be32(d, at + 12)
+            if offset + len > table.len || len < 16 || groups > (len - 16) / 12 {
+                fail malformed("font cmap format 12 is out of range")
+            }
+            best = FontTable { at, len }
+            format = 12
+        }
+    }
+    if format == 0 { fail unsupported("font has no cmap in format 4 or 12") }
+    (best, format)
+}
+
+/// Glyph zero means the font has no drawing for `c`.
+fn Font.glyph_of(f: Font, c: u32) -> u64 {
+    if c.to_u64() < QUICK { return f.quick[c.to_u64()].to_u64() }
+    f.find_glyph(c)
+}
+
+fn Font.find_glyph(f: Font, c: u32) -> u64 {
+    let d = f.data.view_of()
+    let code = c.to_u64()
+    let at = f.cmap.at
+    let found = 0u64
+    if f.cmap_format == 12 {
+        let lo = 0u64
+        let hi = be32(d, at + 12)
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let group = at + 16 + mid * 12
+            if code > be32(d, group + 4) { lo = mid + 1 }
+            else if code < be32(d, group) { hi = mid }
+            else { found = be32(d, group + 8) + code - be32(d, group); break }
+        }
+    } else if code <= 0xFFFF {
+        let half = be16(d, at + 6)
+        let ends = at + 14
+        let lo = 0u64
+        let hi = half / 2
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if be16(d, ends + mid * 2) < code { lo = mid + 1 } else { hi = mid }
+        }
+        if lo < half / 2 {
+            let starts = ends + half + 2
+            let start = be16(d, starts + lo * 2)
+            let delta = be16(d, starts + half + lo * 2)
+            let slot = starts + 2 * half + lo * 2
+            let range = be16(d, slot)
+            if code >= start {
+                if range == 0 { found = (code + delta) & 0xFFFF }
+                else {
+                    let index = slot + range + (code - start) * 2
+                    if index + 2 <= at + f.cmap.len { found = be16(d, index) }
+                    if found != 0 { found = (found + delta) & 0xFFFF }
+                }
+            }
+        }
+    }
+    if found < f.glyphs { found } else { 0 }
+}
+
+fn Font.advance(f: Font, glyph: u64) -> i64 {
+    let index = std.num.min(glyph, f.metrics - 1)
+    be16(f.data, f.hmtx.at + index * 4).to_i64()
+}
+
+fn scaled(value: i64, size: i64, units: i64) -> i64 {
+    let product = value * size * 2 + units
+    // Rounds half up for either sign so mirrored kerns cancel.
+    if product >= 0 { product / (2 * units) } else { 0 - (2 * units - 1 - product) / (2 * units) }
+}
+
+// GPOS keeps kerning and mark attachment as lookups of small subtables. Only the pair and
+// mark-to-base forms used by horizontal Latin, Greek and Cyrillic text are read.
+fn positioning(d: [u8], feature: str, kind: u64) -> Vec<u64> fails { Refused } {
+    let table = font_table(d, "GPOS")?
+    let out = Vec.new<u64>()
+    if table.len < 10 { return out }
+    let end = table.at + table.len
+    let scripts = table.at + be16(d, table.at + 4)
+    let features = table.at + be16(d, table.at + 6)
+    let lookups = table.at + be16(d, table.at + 8)
+    let system = 0u64
+    for i in 0..be16(d, scripts) {
+        let record = scripts + 2 + i * 6
+        if record + 6 > end { fail malformed("font GPOS is truncated") }
+        let latin = std.bytes.cmp(d[record..record + 4], "latn") == std.Ordering.Equal
+        let common = std.bytes.cmp(d[record..record + 4], "DFLT") == std.Ordering.Equal
+        let script = scripts + be16(d, record + 4)
+        let language = be16(d, script)
+        if language != 0 && (latin || (common && system == 0)) { system = script + language }
+    }
+    if system == 0 { return out }
+    for i in 0..be16(d, system + 4) {
+        let record = features + 2 + be16(d, system + 6 + i * 2) * 6
+        if record + 6 > end { fail malformed("font GPOS is truncated") }
+        if std.bytes.cmp(d[record..record + 4], feature) != std.Ordering.Equal { continue }
+        let list = features + be16(d, record + 4)
+        for j in 0..be16(d, list + 2) {
+            let slot = lookups + 2 + be16(d, list + 4 + j * 2) * 2
+            if slot + 2 > end { fail malformed("font GPOS is truncated") }
+            let lookup = lookups + be16(d, slot)
+            let wrapped = be16(d, lookup) == 9
+            for k in 0..be16(d, lookup + 4) {
+                let subtable = lookup + be16(d, lookup + 6 + k * 2)
+                let form = be16(d, lookup)
+                if wrapped {
+                    form = be16(d, subtable + 2)
+                    subtable += be32(d, subtable + 4)
+                }
+                if form != kind { continue }
+                if out.len() >= 64 { fail over_limit("font has too many positioning subtables") }
+                if subtable + 12 > end { fail malformed("font GPOS is truncated") }
+                check_positioning(d, subtable, end, kind)?
+                out.push(subtable)
+            }
+        }
+    }
+    out
+}
+
+fn value_size(format: u64) -> u64 { (format & 0xFF).to_u8().popcount().to_u64() * 2 }
+
+fn coverage_end(d: [u8], at: u64) -> u64 {
+    at + 4 + be16(d, at + 2) * (if be16(d, at) == 1 { 2u64 } else { 6u64 })
+}
+
+fn check_positioning(d: [u8], at: u64, end: u64, kind: u64) fails { Refused } {
+    let format = be16(d, at)
+    let last = coverage_end(d, at + be16(d, at + 2))
+    if kind == 4 {
+        let classes = be16(d, at + 6)
+        last = std.num.max(last, coverage_end(d, at + be16(d, at + 4)))
+        let marks = at + be16(d, at + 8)
+        let bases = at + be16(d, at + 10)
+        last = std.num.max(last, marks + 2 + be16(d, marks) * 4)
+        last = std.num.max(last, bases + 2 + be16(d, bases) * classes * 2)
+    } else {
+        let record = value_size(be16(d, at + 4)) + value_size(be16(d, at + 6))
+        if format == 1 {
+            for i in 0..be16(d, at + 8) {
+                let set = at + be16(d, at + 10 + i * 2)
+                last = std.num.max(last, set + 2 + be16(d, set) * (2 + record))
+            }
+        } else if format == 2 {
+            last = std.num.max(last, at + 16 + be16(d, at + 12) * be16(d, at + 14) * record)
+        }
+    }
+    if last > end { fail malformed("font GPOS is truncated") }
+}
+
+fn coverage_index(d: [u8], at: u64, glyph: u64) -> Option<u64> {
+    let format = be16(d, at)
+    let lo = 0u64
+    let hi = be16(d, at + 2)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if format == 1 {
+            let here = be16(d, at + 4 + mid * 2)
+            if here == glyph { return .Some(mid) }
+            if here < glyph { lo = mid + 1 } else { hi = mid }
+        } else {
+            let range = at + 4 + mid * 6
+            if glyph > be16(d, range + 2) { lo = mid + 1 }
+            else if glyph < be16(d, range) { hi = mid }
+            else { return .Some(be16(d, range + 4) + glyph - be16(d, range)) }
+        }
+    }
+    .None
+}
+
+fn class_of(d: [u8], at: u64, glyph: u64) -> u64 {
+    if be16(d, at) == 1 {
+        let start = be16(d, at + 2)
+        if glyph < start || glyph - start >= be16(d, at + 4) { return 0 }
+        return be16(d, at + 6 + (glyph - start) * 2)
+    }
+    let lo = 0u64
+    let hi = be16(d, at + 2)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let range = at + 4 + mid * 6
+        if glyph > be16(d, range + 2) { lo = mid + 1 }
+        else if glyph < be16(d, range) { hi = mid }
+        else { return be16(d, range + 4) }
+    }
+    0
+}
+
+fn x_advance(d: [u8], at: u64, format: u64) -> i64 {
+    if format & 4 == 0 { return 0 }
+    signed16(be16(d, at + value_size(format & 3)))
+}
+
+fn Font.find_kern(f: Font, left: u64, right: u64) -> i64 {
+    let d = f.data.view_of()
+    for at in f.kerns {
+        let .Some(index) = coverage_index(d, at + be16(d, at + 2), left) else { continue }
+        let first = be16(d, at + 4)
+        let record = value_size(first) + value_size(be16(d, at + 6))
+        if be16(d, at) == 1 {
+            if index >= be16(d, at + 8) { continue }
+            let set = at + be16(d, at + 10 + index * 2)
+            let lo = 0u64
+            let hi = be16(d, set)
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                let pair = set + 2 + mid * (2 + record)
+                let second = be16(d, pair)
+                if second == right { return x_advance(d, pair + 2, first) }
+                if second < right { lo = mid + 1 } else { hi = mid }
+            }
+            continue
+        }
+        if be16(d, at) != 2 { continue }
+        let a = class_of(d, at + be16(d, at + 8), left)
+        let b = class_of(d, at + be16(d, at + 10), right)
+        let columns = be16(d, at + 14)
+        if a >= be16(d, at + 12) || b >= columns { continue }
+        return x_advance(d, at + 16 + (a * columns + b) * record, first)
+    }
+    0
+}
+
+/// Kerning in font units. ASCII pairs are remembered because prose repeats them.
+fn Font.kern(mut f: Font, left: u64, right: u64, a: u32, b: u32) -> i64 {
+    if f.kerns.is_empty() { return 0 }
+    if a.to_u64() >= ASCII || b.to_u64() >= ASCII { return f.find_kern(left, right) }
+    let slot = a.to_u64() * ASCII + b.to_u64()
+    if f.pairs[slot] == UNSET {
+        f.pairs[slot] = std.num.max(f.find_kern(left, right), -32767).to_i16()
+    }
+    f.pairs[slot].to_i64()
+}
+
+/// Where `mark` sits relative to the origin of `base`, in font units with y up.
+fn Font.attach(f: Font, base: u64, mark: u64) -> Option<(i64, i64)> {
+    let d = f.data.view_of()
+    for at in f.marks {
+        let .Some(m) = coverage_index(d, at + be16(d, at + 2), mark) else { continue }
+        let .Some(b) = coverage_index(d, at + be16(d, at + 4), base) else { continue }
+        let classes = be16(d, at + 6)
+        let marks = at + be16(d, at + 8)
+        let bases = at + be16(d, at + 10)
+        if m >= be16(d, marks) || b >= be16(d, bases) { continue }
+        let class = be16(d, marks + 2 + m * 4)
+        if class >= classes { continue }
+        let offset = be16(d, bases + 2 + (b * classes + class) * 2)
+        if offset == 0 { continue }
+        let from = marks + be16(d, marks + 2 + m * 4 + 2)
+        let to = bases + offset
+        return .Some((signed16(be16(d, to + 2)) - signed16(be16(d, from + 2)),
+            signed16(be16(d, to + 4)) - signed16(be16(d, from + 4))))
+    }
+    .None
+}

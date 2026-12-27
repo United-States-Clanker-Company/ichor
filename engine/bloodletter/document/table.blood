@@ -1,0 +1,197 @@
+namespace bloodletter
+
+@derive(Copy)
+priv struct Placed { cell: u64, row: u64, column: u64, columns: u64, rows: u64, lines: Range = Range {}, height: i64 = 0 }
+
+@derive(Copy)
+priv struct Need { least: i64 = 0, most: i64 = 0 }
+
+// Assigns cells to grid columns, stepping over those that an earlier row still occupies.
+priv fn grid(doc: Document, rows: Range, mut columns: u64) -> Vec<Placed> fails { Refused } {
+    let held: [u64; 64] = [0; 64]
+    let out = Vec.new<Placed>()
+    for r in rows.from..rows.to {
+        let row = doc.rows[r]
+        let column = 0u64
+        for cell in row.from..row.to {
+            while column < MAX_COLUMNS && held[column] > 0 { column += 1 }
+            let span = doc.cells[cell].columns
+            if column + span > MAX_COLUMNS { fail over_limit("table has more than 64 columns") }
+            let tall = std.num.min(doc.cells[cell].rows, rows.to - r)
+            for i in column..column + span { held[i] = std.num.max(held[i], tall) }
+            out.push(Placed { cell, row: r - rows.from, column, columns: span, rows: tall })
+            column += span
+        }
+        for i in 0..MAX_COLUMNS {
+            if held[i] > 0 { columns = std.num.max(columns, i + 1); held[i] -= 1 }
+        }
+    }
+    out
+}
+
+priv fn cell_style(doc: Document, cell: u64, size: i64) -> TextStyle {
+    TextStyle { role: if doc.cells[cell].header { BOLD } else { REGULAR }, size }
+}
+
+// Grows the columns under a spanning cell in proportion to their own widest content.
+priv fn spread(mut needs: Vec<Need>, p: Placed, need: Need) {
+    let columns = needs.view_of()[p.column..p.column + p.columns].to_vec()
+    let least = 0i64
+    let most = 0i64
+    for c in columns { least += c.least; most += c.most }
+    if need.least > least {
+        let room = need.least
+        let total = most
+        for i in 0..p.columns {
+            let c = columns[i]
+            let w = std.num.max(c.least, if total > 0 { room * c.most / total } else { room })
+            needs[p.column + i].least = w
+            room -= w
+            total -= c.most
+        }
+    }
+    if need.most > most {
+        let room = need.most
+        for i in 0..p.columns {
+            let c = columns[i]
+            let w = std.num.max(c.most, if most > 0 { room * c.most / most } else { room })
+            needs[p.column + i].most = w
+            room -= w
+            most -= c.most
+        }
+    }
+    for i in p.column..p.column + p.columns { needs[i].most = std.num.max(needs[i].most, needs[i].least) }
+}
+
+priv fn Scene.needs(mut out: Scene, doc: Document, mut fonts: Fonts, placed: [Placed], columns: u64,
+                    size: i64, pad: i64) -> Vec<Need> fails { Refused } {
+    let needs = [Need {} for _ in 0..columns]
+    let spanning = Vec.new<(Placed, Need)>()
+    for p in placed {
+        let cell = doc.cells[p.cell]
+        let frags = out.frags.len()
+        let style = cell_style(doc, p.cell, size)
+        let spans = doc.spans[cell.spans.from..cell.spans.to]
+        let least = out.fill(mut fonts, spans, style, Fill { width: 0, keep: true })? + 2 * pad
+        out.frags.truncate(frags)
+        let most = out.fill(mut fonts, spans, style, Fill { width: 1 << 40, keep: true })? + 2 * pad
+        out.frags.truncate(frags)
+        if p.columns > 1 { spanning.push((p, Need { least, most })); continue }
+        needs[p.column].least = std.num.max(needs[p.column].least, least)
+        needs[p.column].most = std.num.max(needs[p.column].most, most)
+    }
+    for item in spanning { spread(mut needs, item.0, item.1) }
+    needs
+}
+
+// Automatic table sizing as WebKit does it: natural widths when they fit, otherwise shares of
+// the room in proportion to natural width, never less than a column's longest word.
+priv fn widths(needs: [Need], room: i64) -> Option<Vec<i64>> {
+    let least = 0i64
+    let most = 0i64
+    for n in needs { least += n.least; most += n.most }
+    if least > room { return .None }
+    if most <= room { return .Some([n.most for n in needs]) }
+    let out = Vec.with_capacity<i64>(needs.len())
+    let left = room
+    for n in needs {
+        let w = std.num.max(n.least, if most > 0 { left * n.most / most } else { 0 })
+        out.push(w)
+        left -= w
+        most -= n.most
+    }
+    // Columns held at their longest word took more than their share. The others give it back.
+    let spare = 0i64
+    for i in 0..needs.len() { spare += out[i] - needs[i].least }
+    for i in 0..needs.len() {
+        if left >= 0 || spare <= 0 { break }
+        let at = needs.len() - 1 - i
+        let own = out[at] - needs[at].least
+        let give = left * own / spare
+        out[at] += give
+        left -= give
+        spare -= own
+    }
+    .Some(out)
+}
+
+// The widest cap on longest words that lets every column fit. Words beyond it break inside.
+priv fn squeeze(needs: [Need], room: i64, floor: i64) -> Option<Vec<i64>> {
+    let lo = floor
+    let hi = room
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        let sum = 0i64
+        for n in needs { sum += std.num.min(n.least, mid) }
+        if sum <= room { lo = mid } else { hi = mid - 1 }
+    }
+    let capped = [Need { least: std.num.min(n.least, lo), most: n.most } for n in needs]
+    widths(capped, room)
+}
+
+fn Scene.table(mut out: Scene, doc: Document, mut fonts: Fonts, mut f: Flow, at: u64, x: i64, width: i64)
+    fails { Refused } {
+    let s = out.settings
+    let rows = doc.blocks[at].rows
+    let columns = 0u64
+    let placed = grid(doc, rows, mut columns)?
+    if placed.is_empty() { return }
+    // Wide tables shrink before their words break, and are refused before they turn into columns of letters.
+    let chosen: Option<Vec<i64>> = .None
+    let size = 0i64
+    let pad = 0i64
+    for permille in [900i64, 800, 700] {
+        size = s.em(permille)
+        pad = snapped(size * 60 / 100)
+        let needs = out.needs(doc, mut fonts, placed, columns, size, pad)?
+        chosen = widths(needs, width)
+        if chosen.is_none() && permille == 700 { chosen = squeeze(needs, width, size * 3 + 2 * pad) }
+        if chosen.is_some() { break }
+    }
+    let .Some(sizes) = move chosen else { fail unsupported("a table has too many columns for this width") }
+    let left = Vec.with_capacity<i64>(columns + 1)
+    let edge = x
+    for w in sizes { left.push(edge); edge += w }
+    left.push(edge)
+    f.settle(s.em(1100))
+    let count = rows.len()
+    let heights: Vec<i64> = [0 for _ in 0..count]
+    let pad_y = snapped(size * 42 / 100)
+    for i in 0..placed.len() {
+        let p = placed[i]
+        let cell = doc.cells[p.cell]
+        let style = cell_style(doc, p.cell, size)
+        let room = left[p.column + p.columns] - left[p.column] - 2 * pad
+        let from = out.lines.len()
+        let _ = out.fill(mut fonts, doc.spans[cell.spans.from..cell.spans.to], style, Fill { width: room })?
+        let lead = out.leading(fonts, style, 1420)?
+        let height = std.num.max(lead.0, out.stack(left[p.column] + pad, 0, at, lead, 0)) + 2 * pad_y
+        placed[i].lines = Range { from, to: out.lines.len() }
+        placed[i].height = height
+        if p.rows == 1 { heights[p.row] = std.num.max(heights[p.row], height) }
+    }
+    for p in placed {
+        if p.rows == 1 { continue }
+        let sum = 0i64
+        for r in p.row..p.row + p.rows { sum += heights[r] }
+        if p.height > sum { heights[p.row + p.rows - 1] += p.height - sum }
+    }
+    let tops = Vec.with_capacity<i64>(count + 1)
+    let y = f.y
+    for h in heights { tops.push(y); y += h }
+    tops.push(y)
+    let line = hairline(s)
+    out.areas.push(Area { x, y: f.y, w: edge - x, h: line, tint: .Rule })
+    for p in placed {
+        for i in p.lines.from..p.lines.to {
+            out.lines[i].y += tops[p.row] + pad_y
+            out.lines[i].baseline += tops[p.row] + pad_y
+        }
+        out.areas.push(Area {
+            x: left[p.column], y: tops[p.row + p.rows] - line, w: left[p.column + p.columns] - left[p.column],
+            h: line, tint: if doc.cells[p.cell].header { .Muted } else { .Rule }
+        })
+    }
+    f.y = y
+    f.gap = s.em(1100)
+}

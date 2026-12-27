@@ -1,0 +1,180 @@
+namespace bloodletter
+
+/// One glyph drawn at one size and quarter-pixel phase. `left` and `top` place it
+/// relative to the pen on the baseline.
+@derive(Copy)
+struct Mask { left: i64 = 0, top: i64 = 0, width: u64 = 0, height: u64 = 0, at: u64 = 0 }
+
+const MAX_MASK: i64 = 4096
+
+// Signed-area accumulation: each edge deposits its exact coverage in the cells it crosses and
+// a running sum along the row recovers the nonzero fill.
+struct Coverage { cells: Vec<f32> = [], width: u64 = 0, height: u64 = 0 }
+
+fn Coverage.reset(mut c: Coverage, width: u64, height: u64) {
+    c.width = width
+    c.height = height
+    c.cells.clear()
+    c.cells.reserve((width + 2) * height)
+    for _ in 0..(width + 2) * height { c.cells.push(0.0) }
+}
+
+fn Coverage.line(mut c: Coverage, ax: f32, ay: f32, bx: f32, by: f32) {
+    if ay == by { return }
+    let down = ay < by
+    let sign: f32 = if down { 1.0 } else { -1.0 }
+    let x0 = if down { ax } else { bx }
+    let y0 = if down { ay } else { by }
+    let x1 = if down { bx } else { ax }
+    let y1 = if down { by } else { ay }
+    let slope = (x1 - x0) / (y1 - y0)
+    let limit = c.width.to_f32()
+    let stride = c.width + 2
+    let x = x0
+    let row = y0.to_i64().to_u64()
+    let cells = c.cells.view_of_mut()
+    while row < c.height && row.to_f32() < y1 {
+        let top = std.f32.max(y0, row.to_f32())
+        let bottom = std.f32.min(y1, row.to_f32() + 1.0)
+        let next = x + slope * (bottom - top)
+        let d = (bottom - top) * sign
+        let left = std.f32.max(0.0, std.f32.min(limit, std.f32.min(x, next)))
+        let right = std.f32.max(0.0, std.f32.min(limit, std.f32.max(x, next)))
+        let first = left.to_i64().to_u64()
+        let start = row * stride + first
+        let floor = first.to_f32()
+        if right <= floor + 1.0 {
+            let share = d * ((left + right) * 0.5 - floor)
+            cells[start] += d - share
+            cells[start + 1] += share
+        } else {
+            let s = d / (right - left)
+            let a = floor + 1.0 - left
+            let used = s * a * a * 0.5
+            cells[start] += used
+            let done = used
+            let i = first + 1
+            // Interior cells gain the area of a trapezoid whose height grows by one step.
+            let step = s * a
+            while i.to_f32() + 1.0 < right {
+                let total = step + s * 0.5
+                cells[row * stride + i] += total - done
+                done = total
+                step += s
+                i += 1
+            }
+            let b = right - i.to_f32()
+            let tail = d - s * b * b * 0.5
+            cells[row * stride + i] += tail - done
+            cells[row * stride + i + 1] += d - tail
+        }
+        x = next
+        row += 1
+    }
+}
+
+fn Coverage.curve(mut c: Coverage, ax: f32, ay: f32, bx: f32, by: f32, dx: f32, dy: f32) {
+    let ex = ax - 2.0 * bx + dx
+    let ey = ay - 2.0 * by + dy
+    // A quadratic split into n chords strays from the curve by |e| / 4n².
+    let steps = std.f32.min(32.0, 1.0 + std.f32.sqrt(std.f32.sqrt(ex * ex + ey * ey) * 5.0)).to_i64()
+    let px = ax
+    let py = ay
+    for i in 1..=steps {
+        let t = i.to_f32() / steps.to_f32()
+        let u = 1.0 - t
+        let qx = if i == steps { dx } else { u * u * ax + 2.0 * u * t * bx + t * t * dx }
+        let qy = if i == steps { dy } else { u * u * ay + 2.0 * u * t * by + t * t * dy }
+        c.line(px, py, qx, qy)
+        px = qx
+        py = qy
+    }
+}
+
+fn floor_f32(x: f32) -> i64 {
+    let whole = x.to_i64()
+    if whole.to_f32() > x { whole - 1 } else { whole }
+}
+
+/// Draws `shape` at `scale` pixels per font unit, shifted right by `shift` pixels, appending
+/// eight-bit coverage to `out`.
+fn Coverage.draw(mut c: Coverage, shape: Outline, scale: f32, shift: f32, mut out: Vec<u8>) -> Mask {
+    if shape.points.is_empty() { return Mask {} }
+    let x0 = shape.points[0].x
+    let x1 = x0
+    let y0 = shape.points[0].y
+    let y1 = y0
+    for p in shape.points {
+        x0 = std.f32.min(x0, p.x)
+        x1 = std.f32.max(x1, p.x)
+        y0 = std.f32.min(y0, p.y)
+        y1 = std.f32.max(y1, p.y)
+    }
+    let left = floor_f32(x0 * scale + shift)
+    let right = floor_f32(x1 * scale + shift) + 1
+    let top = floor_f32(0.0 - y1 * scale)
+    let bottom = floor_f32(0.0 - y0 * scale) + 1
+    if right - left > MAX_MASK || bottom - top > MAX_MASK { return Mask {} }
+    c.reset((right - left).to_u64(), (bottom - top).to_u64())
+    let dx = shift - left.to_f32()
+    let dy = 0.0 - top.to_f32()
+    let start = 0u64
+    for end in shape.ends {
+        c.contour(shape.points[start..end], scale, dx, dy)
+        start = end
+    }
+    let at = out.len()
+    let stride = c.width + 2
+    out.reserve(c.width * c.height)
+    for row in 0..c.height {
+        let sum: f32 = 0.0
+        for cell in c.cells[row * stride..row * stride + c.width] {
+            sum += cell
+            out.push((std.f32.min(1.0, std.f32.abs(sum)) * 255.0 + 0.5).to_u8())
+        }
+    }
+    Mask { left, top, width: c.width, height: c.height, at }
+}
+
+@inline
+priv fn pixel(points: [OutlinePoint], i: u64, to: Affine) -> (f32, f32) {
+    let p = points[i % points.len()]
+    (p.x * to.a + to.x, p.y * to.d + to.y)
+}
+
+// TrueType leaves the on-curve point between two controls implicit.
+priv fn Coverage.contour(mut c: Coverage, points: [OutlinePoint], scale: f32, dx: f32, dy: f32) {
+    let n = points.len()
+    if n < 2 { return }
+    let to = Affine { a: scale, d: 0.0 - scale, x: dx, y: dy }
+    let first = 0u64
+    while first < n && !points[first].on { first += 1 }
+    let begin = if first < n { pixel(points, first, to) } else {
+        first = 0
+        let a = pixel(points, n - 1, to)
+        let b = pixel(points, 0, to)
+        ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)
+    }
+    let whole = !points[first].on
+    let pen = begin
+    let i = if whole { first } else { first + 1 }
+    let stop = first + n
+    while i < stop {
+        let p = pixel(points, i, to)
+        if points[i % n].on {
+            c.line(pen.0, pen.1, p.0, p.1)
+            pen = p
+            i += 1
+            continue
+        }
+        let end = begin
+        if i + 1 < stop {
+            let q = pixel(points, i + 1, to)
+            end = if points[(i + 1) % n].on { q } else { ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5) }
+        }
+        c.curve(pen.0, pen.1, p.0, p.1, end.0, end.1)
+        pen = end
+        i += if i + 1 < stop && points[(i + 1) % n].on { 2u64 } else { 1u64 }
+    }
+    c.line(pen.0, pen.1, begin.0, begin.1)
+}
