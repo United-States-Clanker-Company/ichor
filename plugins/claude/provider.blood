@@ -9,30 +9,65 @@ priv struct MessagesBody {
     model: str, system: str, messages: Vec<Message>, max_tokens: u64 = 2048
 }
 
+@derive(std.Json)
+priv struct Format { r#type: str = "json_schema", @std.Json(raw) schema: str }
+@derive(std.Json)
+priv struct Output { format: Format }
+
+// Thinking counts toward the output limit, so long tasks need more room than one short answer.
+@derive(std.Json)
+priv struct ContextBody {
+    model: str, system: str, messages: Vec<Message>, max_tokens: u64 = 16000,
+    @std.Json(omit_empty) output_config: Option<Output>
+}
+
+priv fn default_model() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("ICHOR_CLAUDE_MODEL") ?? std.sys.Env.var_non_empty("FLINT_CLAUDE_MODEL") ?? "claude-haiku-5-5"
+}
+
 pub fn request(policy: str, prompt: str) -> str needs { std.sys.Env } {
-    let model = std.sys.Env.var_non_empty("ICHOR_CLAUDE_MODEL") ?? std.sys.Env.var_non_empty("FLINT_CLAUDE_MODEL") ?? "claude-haiku-5-5"
-    std.json.encode(MessagesBody { model: model.clone(), system: policy.clone(),
+    std.json.encode(MessagesBody { model: default_model(), system: policy.clone(),
         messages: [Message { role: "user", content: prompt.clone() }] })
 }
 
-fn reply(raw: str) -> str fails { networking.Invalid } {
+pub fn compose(d: networking.Draft) -> str needs { std.sys.Env } {
+    let output_config = if d.schema.is_empty() { Option<Output>.None } else { Option<Output>.Some(Output { format: Format { schema: d.schema.clone() } }) }
+    std.json.encode(ContextBody { model: if d.model.is_empty() { default_model() } else { d.model.clone() },
+        system: d.policy.clone(), messages: [Message { role: "user", content: d.prompt.clone() }], output_config })
+}
+
+fn read(raw: str) -> networking.Reply fails { networking.Invalid } {
     try {
         let root = networking.response(raw)?
-        let text = ""
         if root.field("role")?.as_str()? != "assistant" { fail networking.Invalid { reason: "expected an assistant message" } }
-        let stop = root.field("stop_reason")?.as_str()?
-        if stop != "end_turn" && stop != "stop_sequence" {
-            fail networking.Invalid { reason: "Claude did not complete the response" }
+        let outcome = match root.field("stop_reason")?.as_str()? {
+            "end_turn" | "stop_sequence" => networking.Outcome.Complete,
+            "max_tokens" | "model_context_window_exceeded" => networking.Outcome.Truncated,
+            "refusal" => networking.Outcome.Declined,
+            _ => fail networking.Invalid { reason: "Claude did not complete the response" }
         }
-        networking.read_blocks(root.field("content")?, "text", mut text)?
-        networking.checked_text(move text)?
+        let text = ""
+        let _ = networking.read_blocks(root.field("content")?, "text", mut text)?
+        let usage = root.opt_field("usage")?
+        // Anthropic counts cached input separately. Add it so both providers report the whole input.
+        let cached = networking.count(usage, "cache_read_input_tokens")?
+        let input = networking.count(usage, "input_tokens")? + networking.count(usage, "cache_creation_input_tokens")? + cached
+        networking.Reply { outcome, text, model: root.str_or("model", "")?, input_tokens: input,
+            output_tokens: networking.count(usage, "output_tokens")?, cached_tokens: cached }
     } catch {
         std.json.Bad { .. } => fail networking.Invalid { reason: "unexpected provider response" }
         _ => ?
     }
 }
 
+priv fn post(body: str, seconds: u64) -> networking.Reply needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
+    read(networking.post("https://api.anthropic.com/v1/messages", key_name(), body, .Some("anthropic-version: 2026-10-21"), seconds)?)?
+}
+
 pub fn send(body: str) -> str needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
-    let raw = networking.post("https://api.anthropic.com/v1/messages", key_name(), body, .Some("anthropic-version: 2026-10-21"))?
-    reply(raw)?
+    post(body, 90)?.answer()?
+}
+
+pub fn deliver(body: str) -> networking.Reply needs { std.sys.Env, std.sys.Process } fails { networking.Invalid } {
+    post(body, 300)?
 }

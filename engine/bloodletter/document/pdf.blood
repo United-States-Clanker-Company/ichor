@@ -1,0 +1,496 @@
+namespace bloodletter
+
+const MAX_PAGES: u64 = 5000
+
+/// Glyphs drawn from one font, with the character that each stands for.
+struct Usage { chars: Map<u64, u32> }
+
+struct Pdf { out: std.bytes.Bytes, offsets: Vec<u64> = [] }
+
+// Objects are written in order of their numbers, so the table of offsets needs no sorting.
+priv fn Pdf.open(mut p: Pdf) -> u64 {
+    p.offsets.push(p.out.len())
+    let number = p.offsets.len()
+    p.out.push_str("$number 0 obj\n")
+    number
+}
+
+priv fn Pdf.object(mut p: Pdf, body: str) -> u64 {
+    let number = p.open()
+    p.out.push_str(body)
+    p.out.push_str("\nendobj\n")
+    number
+}
+
+priv fn Pdf.stream(mut p: Pdf, entries: str, data: [u8]) -> u64 {
+    let packed = std.compress.deflate.deflate_zlib(data)
+    let number = p.open()
+    p.out.push_str("<<${entries}/Filter/FlateDecode/Length ${packed.len()}>>\nstream\n")
+    p.out.push_bytes(packed)
+    p.out.push_str("\nendstream\nendobj\n")
+    number
+}
+
+// Text strings use UTF-16 so titles in any script survive.
+priv fn pdf_text(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("<FEFF")
+    for c in text.chars() { push_utf16(mut out, c) }
+    out.push_str(">")
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn push_utf16(mut out: std.bytes.Bytes, c: u32) {
+    if c > 0xFFFF {
+        out.push_hex((0xD800 + ((c - 0x10000) >> 10)).to_u64(), 4, .Upper)
+        out.push_hex((0xDC00 + ((c - 0x10000) & 0x3FF)).to_u64(), 4, .Upper)
+    } else { out.push_hex(c.to_u64(), 4, .Upper) }
+}
+
+priv fn pdf_uri(link: str) -> Option<str> {
+    let d: [u8] = link
+    let scheme = link[..std.bytes.find_byte(d, 0, d.len(), ':')]
+    if scheme != "http" && scheme != "https" && scheme != "mailto" { return .None }
+    let out = std.bytes.Bytes.new()
+    for b in d {
+        if b <= 32 || b >= 127 || b == '(' || b == ')' || b == '\\' {
+            out.push_byte('%')
+            out.push_hex(b.to_u64(), 2, .Upper)
+        } else { out.push_byte(b) }
+    }
+    .Some(std.text.from_utf8_lossy(out))
+}
+
+/// The font's PostScript name, or a stand-in when it has none that PDF can hold.
+fn Font.postscript(f: Font, index: u64) -> str {
+    let d = f.data.view_of()
+    if (try font_table(d, "name")) is .Ok(table) {
+        for i in 0..be16(d, table.at + 2) {
+            let record = table.at + 6 + i * 12
+            if record + 12 > table.at + table.len { break }
+            if be16(d, record) != 3 || be16(d, record + 6) != 6 { continue }
+            let from = table.at + be16(d, table.at + 4) + be16(d, record + 10)
+            let len = be16(d, record + 8)
+            if len == 0 || len > 126 || from + len > table.at + table.len { continue }
+            let name = std.bytes.Bytes.new()
+            for j in 0..len / 2 {
+                let c = be16(d, from + j * 2)
+                if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' {
+                    name.push_byte(c.to_u8())
+                }
+            }
+            if name.len() > 0 { return std.text.from_utf8_lossy(name) }
+        }
+    }
+    "Font$index"
+}
+
+priv fn Font.with_parts(f: Font, glyph: u64, mut keep: Vec<bool>, depth: u64) {
+    if glyph >= f.glyphs || depth > 8 || (keep[glyph] && depth > 0) { return }
+    keep[glyph] = true
+    let g = f.glyph_bytes(glyph)
+    if g.len() < 10 || be16(g, 0) < 0x8000 { return }
+    let at = 10u64
+    while at + 4 <= g.len() {
+        let flags = be16(g, at)
+        f.with_parts(be16(g, at + 2), mut keep, depth + 1)
+        at += 4 + (if flags & 1 != 0 { 4u64 } else { 2u64 })
+        at += if flags & 8 != 0 { 2u64 } else if flags & 0x40 != 0 { 4 } else if flags & 0x80 != 0 { 8 } else { 0 }
+        if flags & 0x20 == 0 { break }
+    }
+}
+
+priv fn Font.glyph_bytes(f: Font, glyph: u64) -> [u8] {
+    let d = f.data.view_of()
+    let from = if f.long_loca { be32(d, f.loca.at + glyph * 4) } else { be16(d, f.loca.at + glyph * 2) * 2 }
+    let to = if f.long_loca { be32(d, f.loca.at + glyph * 4 + 4) } else { be16(d, f.loca.at + glyph * 2 + 2) * 2 }
+    if to < from || to > f.glyf.len { return d[0..0] }
+    d[f.glyf.at + from..f.glyf.at + to]
+}
+
+priv fn checksum(d: [u8]) -> u64 {
+    let sum = 0u64
+    let at = 0u64
+    while at < d.len() {
+        for i in 0u64..4 { if at + i < d.len() { sum += d[at + i].to_u64() << (24 - i * 8) } }
+        at += 4
+    }
+    sum & 0xFFFFFFFF
+}
+
+/// A copy of the font that keeps glyph numbers but only the outlines in `used`.
+priv fn Font.subset(f: Font, used: Map<u64, u32>) -> Vec<u8> fails { Refused } {
+    let d = f.data.view_of()
+    let keep = [false for _ in 0..f.glyphs]
+    f.with_parts(0, mut keep, 0)
+    for glyph in used.keys_view() { f.with_parts(glyph, mut keep, 0) }
+    let glyf = Vec.new<u8>()
+    let loca = Vec.new<u8>()
+    for i in 0..f.glyphs {
+        loca.push_u32_be(glyf.len().to_u32())
+        if keep[i] { glyf.push_bytes(f.glyph_bytes(i)) }
+        while glyf.len() % 4 != 0 { glyf.push(0) }
+    }
+    loca.push_u32_be(glyf.len().to_u32())
+    let tags = ["cvt ", "fpgm", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "prep"]
+    let tables = Vec.new<Vec<u8>>()
+    let names = Vec.new<str>()
+    for tag in tags {
+        let table = font_table(d, tag)?
+        if table.at == 0 { continue }
+        let bytes = if tag == "glyf" { glyf.clone() } else if tag == "loca" { loca.clone() }
+            else { d[table.at..table.at + table.len].to_vec() }
+        if tag == "head" {
+            bytes.put_u32_be(8, 0)
+            bytes.put_u16_be(50, 1)
+        }
+        names.push(tag.clone())
+        tables.push(move bytes)
+    }
+    let count = tables.len()
+    let power = 1u64
+    let exponent = 0u64
+    while power * 2 <= count { power *= 2; exponent += 1 }
+    let out = Vec.new<u8>()
+    out.push_u32_be(0x00010000)
+    out.push_u16_be(count.to_u16())
+    out.push_u16_be((power * 16).to_u16())
+    out.push_u16_be(exponent.to_u16())
+    out.push_u16_be(((count - power) * 16).to_u16())
+    let at = 12 + count * 16
+    let head = 0u64
+    for i in 0..count {
+        if names[i] == "head" { head = at }
+        out.push_str(names[i])
+        out.push_u32_be(checksum(tables[i]).to_u32())
+        out.push_u32_be(at.to_u32())
+        out.push_u32_be(tables[i].len().to_u32())
+        at += (tables[i].len() + 3) / 4 * 4
+    }
+    for table in tables {
+        out.push_bytes(table)
+        while out.len() % 4 != 0 { out.push(0) }
+    }
+    let total = checksum(out)
+    out.put_u32_be(head + 8, ((0xB1B0AFBA + 0x100000000 - total) & 0xFFFFFFFF).to_u32())
+    out
+}
+
+priv fn Pdf.font(mut p: Pdf, f: Font, index: u64, used: Usage) -> u64 fails { Refused } {
+    let glyphs = used.chars.keys_view().to_vec()
+    glyphs.sort()
+    let data = f.subset(used.chars)?
+    let file = p.stream("/Length1 ${data.len()}", data)
+    let letters = "ABCDEFG"
+    let name = "ICHOR${letters[index..index + 1]}+${f.postscript(index)}"
+    let ascent = f.ascent * 1000 / f.units
+    let descent = 0 - f.descent * 1000 / f.units
+    let descriptor = p.object("<</Type/FontDescriptor/FontName/$name/Flags 4/FontBBox[-1000 $descent 2000 $ascent]/ItalicAngle 0/Ascent $ascent/Descent $descent/CapHeight 700/StemV 80/FontFile2 $file 0 R>>")
+    let widths = std.bytes.Bytes.new()
+    for glyph in glyphs {
+        widths.push_u64(glyph)
+        widths.push_str("[")
+        widths.push_i64(pdf_width(f, glyph))
+        widths.push_str("]")
+    }
+    let table = std.text.from_utf8_lossy(widths)
+    let child = p.object("<</Type/Font/Subtype/CIDFontType2/BaseFont/$name/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor $descriptor 0 R/DW 1000/W[$table]/CIDToGIDMap/Identity>>")
+    let map = std.bytes.Bytes.new()
+    map.push_str("/CIDInit/ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo<</Registry(Adobe)/Ordering(UCS)/Supplement 0>>def\n/CMapName/Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000><FFFF>\nendcodespacerange\n")
+    let from = 0u64
+    while from < glyphs.len() {
+        let to = std.num.min(glyphs.len(), from + 100)
+        map.push_u64(to - from)
+        map.push_str(" beginbfchar\n")
+        for glyph in glyphs[from..to] {
+            map.push_str("<")
+            map.push_hex(glyph, 4, .Upper)
+            map.push_str("><")
+            push_utf16(mut map, used.chars.get(glyph) ?? 0xFFFD)
+            map.push_str(">\n")
+        }
+        map.push_str("endbfchar\n")
+        from = to
+    }
+    map.push_str("endcmap\nCMapName currentdict/CMap defineresource pop\nend\nend\n")
+    let unicode = p.stream("", map)
+    p.object("<</Type/Font/Subtype/Type0/BaseFont/$name/Encoding/Identity-H/DescendantFonts[$child 0 R]/ToUnicode $unicode 0 R>>")
+}
+
+priv fn pdf_width(f: Font, glyph: u64) -> i64 { scaled(f.advance(glyph), 1000, f.units) }
+
+// Chooses where each page ends. A line or picture is never split, and a heading stays with
+// what follows it.
+priv fn Scene.pages(s: Scene, doc: Document, room: i64) -> Vec<(i64, i64)> fails { Refused } {
+    let out = Vec.new<(i64, i64)>()
+    let from = 0i64
+    while from < s.height || out.is_empty() {
+        if out.len() >= MAX_PAGES { fail over_limit("export would have more than 5000 pages") }
+        let cut = from + room
+        if cut < s.height {
+            loop {
+                let before = cut
+                let i = s.first_line(cut - s.tallest)
+                while i < s.lines.len() && s.lines[i].y < cut {
+                    if s.lines[i].y + s.lines[i].height > cut { cut = s.lines[i].y }
+                    i += 1
+                }
+                for p in s.plates { if p.y < cut && p.y + p.h > cut { cut = p.y } }
+                if cut == before { break }
+            }
+            let i = s.first_line(cut)
+            while i > 0 && s.lines[i - 1].y > from && s.lines[i - 1].block != NO_BLOCK &&
+                doc.blocks[s.lines[i - 1].block].kind is .Heading {
+                i -= 1
+                cut = s.lines[i].y
+            }
+            if cut <= from { cut = from + room }
+        }
+        out.push((from, cut))
+        from = cut
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Place { left: i64, top: i64, from: i64, to: i64 }
+
+priv fn push_color(mut out: std.bytes.Bytes, rgb: i64) {
+    for shift in [16i64, 8, 0] {
+        push_thousandths(mut out, (rgb >> shift & 255) * 1000 / 255)
+        out.push_byte(' ')
+    }
+    out.push_str("rg\n")
+}
+
+priv fn push_thousandths(mut out: std.bytes.Bytes, value: i64) {
+    let v = value
+    if v < 0 { out.push_byte('-'); v = 0 - v }
+    out.push_i64(v / 1000)
+    if v % 1000 == 0 { return }
+    out.push_byte('.')
+    let rest = v % 1000
+    out.push_byte('0' + (rest / 100).to_u8())
+    if rest % 100 == 0 { return }
+    out.push_byte('0' + (rest / 10 % 10).to_u8())
+    if rest % 10 != 0 { out.push_byte('0' + (rest % 10).to_u8()) }
+}
+
+priv fn push_length(mut out: std.bytes.Bytes, length: i64) {
+    push_thousandths(mut out, scaled(length, 1000, POINT))
+    out.push_byte(' ')
+}
+
+priv fn push_area(mut out: std.bytes.Bytes, at: Place, x: i64, y: i64, w: i64, h: i64) -> bool {
+    let top = std.num.max(y, at.from)
+    let bottom = std.num.min(y + h, at.to)
+    if bottom <= top || w <= 0 { return false }
+    push_length(mut out, at.left + x)
+    push_length(mut out, at.top - (bottom - at.from))
+    push_length(mut out, w)
+    push_length(mut out, bottom - top)
+    out.push_str("re\n")
+    true
+}
+
+priv fn fill_pdf(mut out: std.bytes.Bytes, at: Place, s: Settings, a: Area) {
+    let mark = std.bytes.Bytes.new()
+    if push_area(mut mark, at, a.x, a.y, a.w, a.h) {
+        push_color(mut out, s.color(a.tint))
+        out.push_bytes(mark)
+        out.push_str("f\n")
+    }
+}
+
+// A circle as four cubic arcs.
+priv fn push_circle(mut out: std.bytes.Bytes, x: i64, y: i64, r: i64) {
+    let k = r * 5523 / 10000
+    push_length(mut out, x + r)
+    push_length(mut out, y)
+    out.push_str("m\n")
+    for arc in [(r, k, k, r, 0i64, r), (0 - k, r, 0 - r, k, 0 - r, 0i64), (0 - r, 0 - k, 0 - k, 0 - r, 0i64, 0 - r),
+                (k, 0 - r, r, 0 - k, r, 0i64)] {
+        push_length(mut out, x + arc.0)
+        push_length(mut out, y + arc.1)
+        push_length(mut out, x + arc.2)
+        push_length(mut out, y + arc.3)
+        push_length(mut out, x + arc.4)
+        push_length(mut out, y + arc.5)
+        out.push_str("c\n")
+    }
+}
+
+priv fn Scene.line_pdf(s: Scene, doc: Document, mut fonts: Fonts, mut used: Vec<Usage>, mut out: std.bytes.Bytes,
+                       mut notes: std.bytes.Bytes, at: Place, line: Line) {
+    let set = s.settings
+    let baseline = at.top - (line.baseline - at.from)
+    for n in line.frags.from..line.frags.to {
+        let frag = s.frags[n]
+        let style = s.styles[frag.style]
+        let x = line.x + frag.x
+        if style.marks & (CODE | MARK) != 0 {
+            fill_pdf(mut out, at, set, Area {
+                x, y: line.baseline - style.size * 95 / 100 - style.rise, w: frag.width, h: style.size * 130 / 100,
+                tint: if style.marks & MARK != 0 { .Mark } else { .CodePaper }
+            })
+        }
+        let thick = std.num.max(hairline(set), style.size * 55 / 1000)
+        if style.marks & UNDERLINE != 0 {
+            fill_pdf(mut out, at, set, Area {
+                x, y: line.baseline + style.size * 14 / 100 - style.rise, w: frag.width, h: thick, tint: style.tint
+            })
+        }
+        if style.marks & STRIKE != 0 {
+            fill_pdf(mut out, at, set, Area {
+                x, y: line.baseline - style.size * 28 / 100 - style.rise, w: frag.width, h: thick, tint: style.tint
+            })
+        }
+        out.push_str("BT\n")
+        push_color(mut out, set.color(style.tint))
+        let pen = Pen { x: frag.x }
+        let i = frag.text.from
+        let face = NO_FACE
+        // Where the viewer's pen will be if it advances by the font's own widths, in 1/1000 units.
+        let reached = 0i64
+        let raised = 0i64
+        while i < frag.text.to {
+            let g = fonts.step(s.text.view_of(), mut i, style, line.tab, mut pen)
+            if g.face == NO_FACE { continue }
+            if !used[g.face].chars.contains(g.id) { used[g.face].chars.insert(g.id, g.c) }
+            let wanted = (line.x + g.x) * 1000
+            if g.face != face || g.y != raised {
+                if face != NO_FACE { out.push_str("]TJ\n") }
+                if g.face != face {
+                    out.push_str("/F${g.face} ")
+                    push_length(mut out, style.size)
+                    out.push_str("Tf\n")
+                }
+                out.push_str("1 0 0 1 ")
+                push_length(mut out, at.left + line.x + g.x)
+                push_length(mut out, baseline + g.y)
+                out.push_str("Tm\n[")
+                face = g.face
+                raised = g.y
+                reached = wanted
+            }
+            let shift = (reached - wanted) / style.size
+            if shift != 0 {
+                out.push_i64(shift)
+                reached -= shift * style.size
+            }
+            out.push_str("<")
+            out.push_hex(g.id, 4, .Upper)
+            out.push_str(">")
+            reached += pdf_width(fonts.list[g.face], g.id) * style.size
+        }
+        if face != NO_FACE { out.push_str("]TJ\n") }
+        out.push_str("ET\n")
+        if frag.link == NO_LINK { continue }
+        if pdf_uri(doc.links[frag.link]) is .Some(uri) {
+            notes.push_str("<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
+            push_length(mut notes, at.left + x)
+            push_length(mut notes, at.top - (line.y + line.height - at.from))
+            push_length(mut notes, at.left + x + frag.width)
+            push_length(mut notes, at.top - (line.y - at.from))
+            notes.push_str("]/A<</S/URI/URI($uri)>>>>")
+        }
+    }
+}
+
+/// Writes the document as a paginated PDF with embedded fonts and selectable text. The same
+/// document, fonts, pictures and settings always give the same bytes.
+pub fn export_pdf(doc: Document, mut fonts: Fonts, pictures: Pictures, sheet: Sheet, settings: Settings,
+                  mut out: Vec<u8>) fails { Refused } {
+    let scene = typeset(doc, mut fonts, pictures, settings)?
+    if scene.missing > 0 { fail unsupported("no supplied font can draw ${scene.missing} characters") }
+    let pages = scene.pages(doc, settings.tallest)?
+    let p = Pdf { out: std.bytes.Bytes.new() }
+    p.out.push_str("%PDF-1.7\n")
+    p.out.push_bytes(b"%\xE2\xE3\xCF\xD3\n")
+    let images = std.bytes.Bytes.new()
+    for i in 0..pictures.list.len() {
+        let shown = false
+        for plate in scene.plates { if plate.id == i { shown = true } }
+        if !shown { continue }
+        let image = pictures.list[i]
+        let number = p.stream("/Type/XObject/Subtype/Image/Width ${image.width}/Height ${image.height}/ColorSpace/DeviceRGB/BitsPerComponent 8", image.rgb)
+        images.push_str("/I$i $number 0 R")
+    }
+    let used = [Usage { chars: Map.new<u64, u32>() } for _ in 0..fonts.list.len()]
+    let contents = Vec.new<(u64, str)>()
+    let next = 0u64
+    for page in pages {
+        let at = Place { left: sheet.margin, top: sheet.height - sheet.margin, from: page.0, to: page.1 }
+        let body = std.bytes.Bytes.new()
+        let notes = std.bytes.Bytes.new()
+        if settings.colors[0] != 0xFFFFFF {
+            push_color(mut body, settings.colors[0])
+            body.push_str("0 0 ")
+            push_length(mut body, sheet.width)
+            push_length(mut body, sheet.height)
+            body.push_str("re f\n")
+        }
+        for a in scene.areas { fill_pdf(mut body, at, settings, a) }
+        for plate in scene.plates {
+            if plate.y < at.from || plate.y >= at.to { continue }
+            body.push_str("q ")
+            push_length(mut body, plate.w)
+            body.push_str("0 0 ")
+            push_length(mut body, plate.h)
+            push_length(mut body, at.left + plate.x)
+            push_length(mut body, at.top - (plate.y + plate.h - at.from))
+            body.push_str("cm/I${plate.id} Do Q\n")
+        }
+        for b in scene.bullets {
+            if b.y < at.from || b.y >= at.to { continue }
+            push_color(mut body, settings.color(.Ink))
+            if b.shape is .Square {
+                let _ = push_area(mut body, at, b.x + b.size * 8 / 100, b.y + b.size * 8 / 100, b.size * 84 / 100, b.size * 84 / 100)
+                body.push_str("f\n")
+                continue
+            }
+            let x = at.left + b.x + b.size / 2
+            let y = at.top - (b.y + b.size / 2 - at.from)
+            push_circle(mut body, x, y, b.size / 2)
+            if b.shape is .Ring { push_circle(mut body, x, y, b.size * 32 / 100) }
+            body.push_str("f*\n")
+        }
+        while next < scene.lines.len() && (scene.lines[next].y < at.to || page.1 >= scene.height) {
+            scene.line_pdf(doc, mut fonts, mut used, mut body, mut notes, at, scene.lines[next])
+            next += 1
+        }
+        contents.push((p.stream("", body), std.text.from_utf8_lossy(notes)))
+    }
+    let faces = std.bytes.Bytes.new()
+    for i in 0..used.len() {
+        if used[i].chars.is_empty() { continue }
+        let number = p.font(fonts.list[i], i, used[i])?
+        faces.push_str("/F$i $number 0 R")
+    }
+    let resources = p.object("<</Font<<${std.text.from_utf8_lossy(faces)}>>/XObject<<${std.text.from_utf8_lossy(images)}>>>>")
+    let first = p.offsets.len() + 1
+    let root = first + contents.len()
+    let kids = std.bytes.Bytes.new()
+    let box = std.bytes.Bytes.new()
+    push_length(mut box, sheet.width)
+    push_length(mut box, sheet.height)
+    let size = std.text.from_utf8_lossy(box)
+    for i in 0..contents.len() {
+        let notes = if contents[i].1.is_empty() { "" } else { "/Annots[${contents[i].1}]" }
+        let number = p.object("<</Type/Page/Parent $root 0 R/MediaBox[0 0 $size]/Resources $resources 0 R/Contents ${contents[i].0} 0 R$notes>>")
+        kids.push_str("$number 0 R ")
+    }
+    let tree = p.object("<</Type/Pages/Count ${contents.len()}/Kids[${std.text.from_utf8_lossy(kids)}]>>")
+    let catalog = p.object("<</Type/Catalog/Pages $tree 0 R/ViewerPreferences<</DisplayDocTitle true>>>>")
+    let info = p.object("<</Title${pdf_text(doc.title())}/Producer(Bloodletter)>>")
+    let start = p.out.len()
+    p.out.push_str("xref\n0 ${p.offsets.len() + 1}\n0000000000 65535 f \n")
+    for offset in p.offsets {
+        let digits = "$offset"
+        for _ in digits.len()..10 { p.out.push_byte('0') }
+        p.out.push_str(digits)
+        p.out.push_str(" 00000 n \n")
+    }
+    p.out.push_str("trailer\n<</Size ${p.offsets.len() + 1}/Root $catalog 0 R/Info $info 0 R>>\nstartxref\n$start\n%%EOF\n")
+    out.append_copy(p.out.into_vec())
+}

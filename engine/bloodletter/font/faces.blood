@@ -1,0 +1,167 @@
+namespace bloodletter
+
+pub const ROLES: u64 = 7
+const REGULAR: u64 = 0
+const ITALIC: u64 = 1
+const BOLD: u64 = 2
+const BOLD_ITALIC: u64 = 3
+const MONO: u64 = 4
+const DISPLAY: u64 = 5
+const SYMBOLS: u64 = 6
+const MAX_FONT: u64 = 8388608
+
+/// Lengths are in 1/1024 point, so line breaks do not depend on the display scale.
+const POINT: i64 = 1024
+
+const NO_FACE: u64 = 0xFF
+
+/// The supplied fonts, reached by role. A role without its own font borrows another one.
+pub struct Fonts { list: Vec<Font>, slots: [u64; 7], revision: u64 }
+
+pub fn Fonts.new() -> Fonts { Fonts { list: [], slots: [NO_FACE; 7], revision: 0 } }
+
+pub fn Fonts.add(mut fonts: Fonts, role: u64, move data: Vec<u8>) fails { Refused } {
+    if role >= ROLES { fail malformed("font role must be 0 to 6") }
+    if data.len() > MAX_FONT { fail over_limit("font is larger than 8 MiB") }
+    let font = open_font(move data)?
+    fonts.revision += 1
+    let slot = fonts.slots[role]
+    if slot != NO_FACE { fonts.list[slot] = move font; return }
+    fonts.slots[role] = fonts.list.len()
+    fonts.list.push(move font)
+}
+
+/// A character that has no ink and takes no room.
+fn is_invisible(c: u32) -> bool {
+    c == 0xAD || (c >= 0x200B && c <= 0x200F) || c == 0x202A || c == 0x202C || c == 0x202D ||
+        (c >= 0x2060 && c <= 0x2064) || c == 0x2066 || c == 0x2068 || c == 0x2069 || c == 0xFEFF ||
+        (c >= 0xFE00 && c <= 0xFE0F)
+}
+
+fn is_mark(c: u32) -> bool {
+    c >= 0x300 && (c <= 0x36F || (c >= 0x483 && c <= 0x489) || (c >= 0x1AB0 && c <= 0x1AFF) ||
+        (c >= 0x1DC0 && c <= 0x1DFF) || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE20 && c <= 0xFE2F))
+}
+
+// Scripts whose letters join, reorder, stack or run right to left, and the controls that
+// reverse text. Drawing their glyphs one by one would be wrong even when a font has them.
+fn needs_shaping(c: u32) -> bool {
+    if c < 0x590 { return false }
+    c <= 0x109F || (c >= 0x135D && c <= 0x135F) || (c >= 0x1700 && c <= 0x1AAF) || (c >= 0x1B00 && c <= 0x1C7F) ||
+        c == 0x202B || c == 0x202E || c == 0x2067 || (c >= 0x302A && c <= 0x302F) || c == 0x3099 || c == 0x309A ||
+        (c >= 0xA800 && c <= 0xABFF) || (c >= 0xD7B0 && c <= 0xD7FF) || (c >= 0xFB1D && c <= 0xFDFF) ||
+        (c >= 0xFE70 && c <= 0xFEFC) || (c >= 0x10800 && c <= 0x11FFF) || (c >= 0x1E800 && c <= 0x1EFFF)
+}
+
+@derive(Copy)
+struct TextStyle {
+    role: u64 = 0, size: i64 = 0, rise: i64 = 0, tint: Tint = .Ink, marks: u64 = 0
+}
+
+/// The pen's place on a line and the glyph it last drew.
+@derive(Copy)
+struct Pen { x: i64 = 0, face: u64 = NO_FACE, glyph: u64 = 0, origin: i64 = 0, c: u32 = 0, marked: bool = false }
+
+/// A placed character. Without a face it has no ink. When `found` is false no font can draw it.
+@derive(Copy)
+struct Glyph { at: u64, c: u32, x: i64, y: i64, end: i64, face: u64 = NO_FACE, id: u64 = 0, found: bool = true }
+
+fn Fonts.try_role(mut fonts: Fonts, role: u64, c: u32) -> u64 {
+    let slot = fonts.slots[role]
+    if slot == NO_FACE { return 0 }
+    let id = fonts.list[slot].glyph_of(c)
+    if id == 0 { return 0 }
+    if fonts.list[slot].usable[id] == 0 {
+        // A damaged outline counts as a missing character, never as a blank.
+        let drawn = try fonts.list[slot].outline(id)
+        fonts.list[slot].usable[id] = if drawn.is_ok() { 1 } else { 2 }
+    }
+    if fonts.list[slot].usable[id] == 1 { id } else { 0 }
+}
+
+/// The font and glyph that draw `c`, preferring the style's own font.
+fn Fonts.find(mut fonts: Fonts, role: u64, c: u32) -> (u64, u64) {
+    let id = fonts.try_role(role, c)
+    if id != 0 { return (fonts.slots[role], id) }
+    for other in [REGULAR, MONO, SYMBOLS, BOLD, ITALIC, BOLD_ITALIC, DISPLAY] {
+        id = fonts.try_role(other, c)
+        if id != 0 { return (fonts.slots[other], id) }
+    }
+    (NO_FACE, 0)
+}
+
+/// The font whose metrics space lines of this role.
+fn Fonts.primary(fonts: Fonts, role: u64) -> u64 fails { Refused } {
+    if fonts.slots[role] != NO_FACE { return fonts.slots[role] }
+    if fonts.list.is_empty() { fail malformed("no font has been supplied") }
+    if fonts.slots[REGULAR] != NO_FACE { fonts.slots[REGULAR] } else { 0 }
+}
+
+@inline
+fn next_char(d: [u8], mut at: u64) -> u32 {
+    let b = d[at].to_u32()
+    if b < 0x80 { at += 1; return b }
+    if b < 0xE0 {
+        at += 2
+        return (b & 0x1F) << 6 | (d[at - 1] & 0x3F).to_u32()
+    }
+    if b < 0xF0 {
+        at += 3
+        return (b & 0x0F) << 12 | (d[at - 2] & 0x3F).to_u32() << 6 | (d[at - 1] & 0x3F).to_u32()
+    }
+    at += 4
+    (b & 0x07) << 18 | (d[at - 3] & 0x3F).to_u32() << 12 | (d[at - 2] & 0x3F).to_u32() << 6 |
+        (d[at - 1] & 0x3F).to_u32()
+}
+
+/// Places the character at `at` and advances the pen past it. Measuring, painting, selection
+/// and export all take this step, so they cannot disagree about where a character is.
+fn Fonts.step(mut fonts: Fonts, d: [u8], mut at: u64, style: TextStyle, tab: i64, mut pen: Pen) -> Glyph {
+    let start = at
+    let c = next_char(d, mut at)
+    let blank = Glyph { at: start, c, x: pen.x, y: style.rise, end: pen.x }
+    if c == 9 {
+        pen = Pen { x: if tab > 0 { (pen.x / tab + 1) * tab } else { pen.x } }
+        return Glyph { end: pen.x, ..blank }
+    }
+    if is_invisible(c) { return blank }
+    if is_mark(c) {
+        let lone = pen.marked || pen.face == NO_FACE
+        pen.marked = true
+        if lone { return Glyph { found: false, ..blank } }
+        let id = fonts.list[pen.face].glyph_of(c)
+        if id == 0 { return Glyph { found: false, ..blank } }
+        if fonts.list[pen.face].attach(pen.glyph, id) is .Some(offset) {
+            let units = fonts.list[pen.face].units
+            return Glyph {
+                x: pen.origin + scaled(offset.0, style.size, units),
+                y: style.rise + scaled(offset.1, style.size, units), face: pen.face, id, ..blank
+            }
+        }
+        return Glyph { found: false, ..blank }
+    }
+    // The dot of i and j gives way to an accent above.
+    let drawn = c
+    if (c == 'i' || c == 'j') && at < d.len() && d[at] >= 0xCC {
+        let next = at
+        let accent = next_char(d, mut next)
+        if accent >= 0x300 && accent <= 0x314 { drawn = if c == 'i' { 0x131 } else { 0x237 } }
+    }
+    let (face, id) = if needs_shaping(c) { (NO_FACE, 0u64) } else { fonts.find(style.role, drawn) }
+    if face == NO_FACE {
+        let slot = fonts.primary(style.role) ?? NO_FACE
+        let end = pen.x + if slot == NO_FACE { style.size } else {
+            scaled(fonts.list[slot].advance(0), style.size, fonts.list[slot].units)
+        }
+        pen = Pen { x: end }
+        return Glyph { end, face: slot, found: false, ..blank }
+    }
+    let units = fonts.list[face].units
+    let x = pen.x
+    if pen.face == face && pen.glyph != 0 {
+        x += scaled(fonts.list[face].kern(pen.glyph, id, pen.c, drawn), style.size, units)
+    }
+    let end = x + scaled(fonts.list[face].advance(id), style.size, units)
+    pen = Pen { x: end, face, glyph: id, origin: x, c: drawn }
+    Glyph { x, end, face, id, ..blank }
+}

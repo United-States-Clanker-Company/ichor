@@ -2,7 +2,7 @@
 
 **Decision.** Build the web engine in Blood, beginning with a deterministic CPU renderer. Keep a single owner for the live web document. Let a separate compositor present complete revisions while the owner works on the next one. Cache layout in local coordinates so moving a paragraph can cost less than measuring it again.
 
-**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The macOS app and CLI support [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. The desktop app uses WebKit for remote websites. The Bloodletter process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
+**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The macOS app and CLI support [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. A [document engine](#9-the-document-engine) draws extracted page content for reader mode, archives and export in a sandboxed helper. The desktop app uses WebKit for remote websites. The Bloodletter process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
 
 ## 1. What the engine owns
 
@@ -32,15 +32,11 @@ The broker owns the mapping from a frame to its live document and permitted proc
 
 ### Current macOS host
 
-The [SwiftUI window](../apps/desktop/macOS/Ichor.swift) owns tabs and navigation. Each [tab](../apps/desktop/macOS/Browser.swift) keeps a history cursor. For local files it keeps a snapshot and creates a fresh revision on navigation and reload. Width changes rerender the snapshot. A cancelled render or a result from a previous revision cannot replace the current frame.
+[ARCHITECTURE.md](ARCHITECTURE.md) describes the browser around the engine. Two helpers use Bloodletter there.
 
-HTTP and HTTPS addresses open in a [WebKit view](../apps/desktop/macOS/WebPage.swift) in the active tab. WebKit handles links, redirects and in-page history. When the tab leaves that view, Ichor saves the URLs in its history and releases the view. Web tabs share a nonpersistent data store separate from the sidebar. Remote content never enters Bloodletter or the page question plugins.
+The [reader](../apps/reader) draws documents extracted from pages, under a sandbox. [Section 9](#9-the-document-engine) covers it.
 
-The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a bounded document on stdin to the [Blood helper](../apps/desktop/main.blood). The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This process boundary provides no OS sandbox. Open only trusted files.
-
-For page questions the same helper takes the displayed snapshot and width. Preview and send are separate actions. Only send receives the selected provider's API key. The page's file path stays in the host.
-
-The window owns one [ChatGPT session](../apps/desktop/macOS/ChatGPT.swift). It creates a WebKit view the first time the user opens the sidebar. The view stays alive across tab changes and while hidden. It receives no local page data or plugin credentials. Top-level navigation stays on ChatGPT and sign-in hosts. Clicking other web links opens them in the default browser. The bundled [ChatGPT icon](../apps/desktop/macOS/Artwork/ChatGPT.png) is the [site favicon](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png).
+The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a local file of at most 64 KiB on stdin to the [Blood helper](../apps/desktop/main.blood), with an empty environment. The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This helper has no OS sandbox. A width change rerenders the loaded snapshot. A cancelled render or a result for a previous revision cannot replace the current frame.
 
 ### Proposed host contract
 
@@ -160,7 +156,7 @@ At 120 Hz, successive display opportunities are about 8.33 ms apart. Measure inp
 
 ## 6. Security and failure containment
 
-**Restrict Bloodletter to trusted local documents.** Its page loading and rendering remain offline. The host alone can dispatch a question to an explicitly selected provider through the system TLS client. Blood's [security notice](https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md) describes ownership checker gaps and unaudited cryptography. Treat a compromised renderer as part of the threat model. Native ownership checks and typed effects are useful engineering tools, but the operating system must enforce isolation.
+**Restrict Bloodletter's HTML path to trusted local documents.** The [document engine](#9-the-document-engine) takes untrusted content, but only as a `PageDocument` and only inside its sandbox. Its page loading and rendering remain offline. The host alone can dispatch a question to an explicitly selected provider through the system TLS client. Blood's [security notice](https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md) describes ownership checker gaps and unaudited cryptography. Treat a compromised renderer as part of the threat model. Native ownership checks and typed effects are useful engineering tools, but the operating system must enforce isolation.
 
 - Start renderers under a deny-by-default OS sandbox, with broker-created IPC handles and no ambient filesystem, device or network authority. Separate the browser's UI from content surfaces. Never trust a renderer's claimed origin, user activation or permission grant.
 - Have the network service use maintained system TLS and certificate validation. Partition cookies, caches and storage according to top-level site and origin policy. Block prohibited response bytes before IPC. Enforce quotas, bounded redirects, cancellation and decoded size limits.
@@ -192,3 +188,48 @@ For performance, keep both flat and nested pages, whole-page invalidations and e
 [Bloodletter](../engine/bloodletter/paint/excerpt.blood) extracts text from its paint list. It rejects stale layout, excludes hidden or clipped cells and limits text to its backdrop. The engine has no access to credentials, assistant responses or network services.
 
 The [ChatGPT](../plugins/chatgpt/provider.blood) and [Claude](../plugins/claude/provider.blood) plugins own their endpoints, model selection and JSON formats. Their [shared transport](../packages/networking/transport.blood) supplies the selected credential to the system TLS client. The [integration test](../tests/integration/test_plugins.py) exercises both paths on loopback with synthetic credentials. Live account access, billing and model availability remain outside the test.
+
+## 9. The document engine
+
+Reader mode, offline archives, previews and export start from a [`PageDocument`](../apps/desktop/macOS/Core/PageDocument.swift), which holds prose, tables, code and figures and nothing that can act. [Bloodletter](../engine/bloodletter/document) decodes it, sets it in supplied TrueType fonts, and draws device-pixel bands or a PDF. It is separate from the HTML path above and shares only its rectangle fill.
+
+```text
+PageDocument ──► decode ──► typeset(width, size, fonts) ──► Scene ──► band(rows)   RGB
+   JSON          strict         1/1024 point units              ├────► geometry     text ranges, carets, links
+                                                                └────► export_pdf   pages, embedded fonts
+```
+
+- **One walk places every character.** `Fonts.step` applies kerning and advances. Measuring, painting, selection geometry and PDF export all call it, so they cannot disagree about where a letter is.
+- **Layout ignores the display scale.** Horizontal lengths are 1/1024 point. Vertical lengths are whole 1/64 points, the unit CSS engines use. Baselines land on whole device rows and glyphs on quarter pixels.
+- **Nothing disappears.** Long code lines wrap under a hanging indent, long words break between letters, and wide tables shrink to 70% before their words break. A table that still cannot fit is refused. Alternative text takes the place of a picture that has no pixels.
+- **Refusals are part of the contract.** Layout counts every character that no font can draw. Scripts that need joining, reordering or right-to-left order always count, even when a font has their glyphs. The host then uses WebKit.
+
+### Limits on untrusted input
+
+Documents: 4 MiB, 2 MiB of text, 20,000 blocks, 16 levels, 64 table columns, 200,000 cells. Unknown fields, repeated fields, unknown kinds and content on a kind that never shows it are refused. Fonts: 8 MiB each, with every table checked when opened and every outline checked before its first use. A damaged glyph counts as missing. Pictures: 128 MiB together. A band is at most 48 MiB, a layout 400,000 lines, an export 5,000 pages.
+
+### The reader helper
+
+[`BloodletterReader`](../apps/reader/main.blood) serves one document over stdin and stdout. A frame is a big-endian `u32` payload length, a kind byte and the payload. Each request gets one reply, in order.
+
+| Request | Payload | Reply |
+|---|---|---|
+| `F` font | `u8` role, TrueType bytes. Roles: 0 body, 1 italic, 2 bold, 3 bold italic, 4 mono, 5 display, 6 symbols | `K` |
+| `I` picture | `u32` id, width, height, then RGB bytes | `K` |
+| `D` document | PageDocument JSON | `K` |
+| `L` layout | JSON: `width`, `scale`, `size`, `measure`, `margin`, `leading`, `colors` | `M` JSON: `height`, `pixel_width`, `pixel_height`, `lines`, `missing`, `unknown`, `blocks` as `[id, y, height]` |
+| `B` band | `u32` top and row count, in device pixels | `P` `u32` width, height, then RGB bytes |
+| `G` geometry | as `B` | `T` JSON lines: block `b`, UTF-16 offset `o` and length `n`, `x` `y` `w` `h` in points, carets `c`, link `l`, picture `p` |
+| `X` export | JSON: `page_width`, `page_height`, `margin`, `size`, `leading`, `colors` | `X` PDF bytes |
+
+A refused request gets `E` with a `code` of `malformed`, `unsupported`, `limit` or `state`, and the session continues. Broken framing gets the code `framing` and ends it.
+
+[`DocumentRenderer`](../apps/desktop/macOS/Reader/DocumentRenderer.swift) starts the helper through `sandbox-exec` with an empty environment and a profile that denies everything except running that one executable and listing `/`, which the system loader does before the first instruction. It checks every reply and kills a helper that passes its deadline. The [integration test](../tests/integration/test_reader.py) runs a [probe](../tests/visual/document/probe.c) under the same profile. File reads, writes, sockets, services, signals, `fork` and `posix_spawn` all succeed without the profile and all fail with it. This has been exercised on macOS 27.3 only.
+
+### Fonts
+
+Literata sets text and JetBrains Mono sets code. Both are static instances of [google/fonts](https://github.com/google/fonts) sources. IchorSymbols merges the arrows, operators, shapes and dingbats they lack from two Noto fonts. All are under the SIL Open Font License, and none reserves its name. [`make_fonts.py`](../tests/visual/document/make_fonts.py) records the revision, digests and axis values and rebuilds the same bytes. The title uses Grenze Gotisch when it covers every character and bold Literata otherwise.
+
+### Not supported
+
+Right-to-left text, Arabic, Indic and Southeast Asian scripts, Chinese, Japanese and Korean with the bundled fonts, color emoji, ligatures, hyphenation, justification, bold code, syntax colors, OpenType CFF fonts and stacked accents. PDFs have no bookmarks or accessibility tags.

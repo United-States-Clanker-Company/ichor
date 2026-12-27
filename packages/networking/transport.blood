@@ -3,17 +3,44 @@ namespace networking
 @derive(Show)
 pub struct Invalid { pub reason: str }
 
-pub fn read_blocks(items: std.json.Cursor, kind: str, mut text: str) fails { std.json.Bad, Invalid } {
+// One request before a provider gives it a wire format. An empty model or schema means the default or none.
+pub struct Draft { pub policy: str, pub prompt: str, pub model: str, pub schema: str }
+
+// What a provider said and what it counted. Only a complete reply may stand as an answer.
+@derive(Copy, Eq)
+pub enum Outcome { Complete, Truncated, Declined }
+
+pub struct Reply {
+    pub outcome: Outcome, pub text: str, pub model: str,
+    pub input_tokens: u64 = 0, pub output_tokens: u64 = 0, pub cached_tokens: u64 = 0
+}
+
+// For callers that print the text. A partial or declined reply is a failure here.
+pub fn Reply.answer(move r: Reply) -> str fails { Invalid } {
+    match r.outcome {
+        .Complete => checked_text(r.text.clone())?,
+        .Truncated => fail Invalid { reason: "the reply reached its length limit before it finished" },
+        .Declined => fail Invalid { reason: "the provider declined this request" }
+    }
+}
+
+pub fn read_blocks(items: std.json.Cursor, kind: str, mut text: str) -> bool fails { std.json.Bad } {
     let blocks = items
+    let declined = false
     while blocks.next_elem()? is .Some(block) {
         let tag = block.field("type")?.as_str()?
-        if tag == "refusal" { fail Invalid { reason: "the provider declined this request" } }
+        if tag == "refusal" { declined = true }
         if tag == kind {
             let piece = block.field("text")?.as_str()?
             if !text.is_empty() { text.push("\n") }
             text.push(piece)
         }
     }
+    declined
+}
+
+pub fn count(usage: Option<std.json.Cursor>, key: str) -> u64 fails { std.json.Bad } {
+    if usage is .Some(u) { std.num.min(u.opt_u64(key)? ?? 0, 1000000000000) } else { 0 }
 }
 
 pub fn response(raw: str) -> std.json.Cursor fails { std.json.Bad, Invalid } {
@@ -40,13 +67,17 @@ fn response_body(response: str, name: str) -> str fails { Invalid } {
     let status = std.num.parse_u64(response[n - 3..]) ?? 0
     if status == 401 || status == 403 { fail Invalid { reason: "HTTP $status, check $name and model access" } }
     if status == 429 { fail Invalid { reason: "HTTP 429, check the provider rate limit or quota" } }
+    if status == 400 { fail Invalid { reason: "HTTP 400, the provider rejected the request, check the model name" } }
+    if status == 404 { fail Invalid { reason: "HTTP 404, check the model name" } }
+    if status == 413 { fail Invalid { reason: "HTTP 413, the request is too large for this provider" } }
+    if status >= 500 { fail Invalid { reason: "HTTP $status, the provider is unavailable, try again later" } }
     if status != 200 { fail Invalid { reason: "provider returned HTTP $status" } }
     response[..n - 4].clone()
 }
 
 // Use the system TLS client. Only the selected key is inherited. Neither
 // credentials nor page text appear in curl's argument list.
-pub fn post(endpoint: str, name: str, body: str, header: Option<str>) -> str
+pub fn post(endpoint: str, name: str, body: str, header: Option<str>, seconds: u64) -> str
     needs { std.sys.Env, std.sys.Process } fails { Invalid } {
     let .Some(key) = std.sys.Env.var_non_empty(name) else {
         fail Invalid { reason: "set $name to send a request, or append --preview to inspect it offline" }
@@ -57,7 +88,7 @@ pub fn post(endpoint: str, name: str, body: str, header: Option<str>) -> str
     let cmd = std.sys.command("/usr/bin/curl")
     cmd.env = .Some(["ICHOR_KEY=$key"])
     cmd.args = ["--disable", "--silent", "--proto", "=https", "--connect-timeout", "10",
-        "--max-time", "90", "--max-filesize", "1048576", "--variable", "%ICHOR_KEY",
+        "--max-time", "$seconds", "--max-filesize", "1048576", "--variable", "%ICHOR_KEY",
         "--expand-header", "Authorization: Bearer {{ICHOR_KEY}}", "--header", "Content-Type: application/json",
         "--data-binary", "@-", "--write-out", "\n%{http_code}"]
     if header is .Some(value) {
@@ -72,6 +103,7 @@ pub fn post(endpoint: str, name: str, body: str, header: Option<str>) -> str
         child.close_stdin()
         let result = std.sys.PipeChild.close(move child)?
         if result.status is .Code(0) { return response_body(result.stdout, name)? }
+        if result.status is .Code(63) { fail Invalid { reason: "the provider's reply exceeds 1 MiB" } }
         if result.status is .Code(28) { fail Invalid { reason: "provider request timed out" } }
         fail Invalid { reason: "HTTPS request failed, check connectivity and curl 8.3 or later" }
     } catch {

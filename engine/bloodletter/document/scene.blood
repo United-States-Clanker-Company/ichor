@@ -1,0 +1,68 @@
+namespace bloodletter
+
+@derive(Copy, Eq)
+enum Tint { Paper, Ink, Muted, Link, Rule, CodeInk, CodePaper, Mark }
+
+const TINTS: u64 = 8
+
+/// How to set a document. Lengths are in 1/1024 point and the scale in thousandths of a
+/// device pixel per point.
+@derive(Copy)
+pub struct Settings {
+    width: i64 = 737280, scale: i64 = 2000, size: i64 = 18432, measure: i64 = 655360,
+    margin: i64 = 32768, leading: i64 = 1550, tallest: i64 = 102400000,
+    colors: [i64; 8] = [0xFAF7F2, 0x1C1917, 0x6B625C, 0x8B1E2D, 0xD9D2C7, 0x1C1917, 0xF0EBE1, 0xF3E3A6]
+}
+
+/// A run of one style on one line. `x` is relative to the line.
+@derive(Copy)
+struct Frag { x: i64, width: i64, text: Range, units: u64, style: u64, link: u64 }
+
+const NO_BLOCK: u64 = 0xFFFFFFFF
+
+@derive(Copy)
+struct Line { x: i64, y: i64, height: i64, baseline: i64, tab: i64, frags: Range, block: u64 }
+
+@derive(Copy)
+struct Area { x: i64, y: i64, w: i64, h: i64, tint: Tint }
+
+@derive(Copy)
+struct Plate { id: u64, x: i64, y: i64, w: i64, h: i64, block: u64, units: u64 }
+
+@derive(Copy, Eq)
+enum Dot { Disc, Ring, Square }
+
+@derive(Copy)
+struct Bullet { x: i64, y: i64, size: i64, shape: Dot }
+
+@derive(Copy)
+pub struct Extent { pub block: u64, pub y: i64, pub h: i64 }
+
+/// A document set at one width. It owns the text it draws, so painting needs only fonts and pictures.
+pub struct Scene {
+    settings: Settings, text: std.bytes.Bytes, blank: Range = Range {}, styles: Vec<TextStyle> = [], frags: Vec<Frag> = [],
+    lines: Vec<Line> = [], areas: Vec<Area> = [], plates: Vec<Plate> = [], bullets: Vec<Bullet> = [],
+    extents: Vec<Extent> = [], height: i64 = 0, tallest: i64 = 0,
+    missing: u64 = 0, unknown: Vec<u32> = [], b: Breaker = Breaker {}
+}
+
+/// Characters that no supplied font can draw, counted once per occurrence.
+pub fn Scene.missing(s: Scene) -> u64 { s.missing }
+pub fn Scene.unknown(s: Scene) -> [u32] { s.unknown.view_of() }
+
+/// Document height in 1/1024 point.
+pub fn Scene.height(s: Scene) -> i64 { s.height }
+pub fn Scene.extents(s: Scene) -> [Extent] { s.extents.view_of() }
+
+fn Settings.pixels(s: Settings, length: i64) -> i64 {
+    let unit = 1000 * POINT
+    let product = length * s.scale * 2 + unit
+    if product >= 0 { product / (2 * unit) } else { 0 - (2 * unit - 1 - product) / (2 * unit) }
+}
+
+pub fn Scene.pixel_width(s: Scene) -> i64 { s.settings.pixels(s.settings.width) }
+
+pub fn Scene.pixel_height(s: Scene) -> i64 {
+    let unit = 1000 * POINT
+    (s.height * s.settings.scale + unit - 1) / unit
+}

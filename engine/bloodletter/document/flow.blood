@@ -1,0 +1,332 @@
+namespace bloodletter
+
+/// The vertical cursor. Adjacent spacing collapses to its larger side, and a container's first
+/// child starts flush with it.
+@derive(Copy)
+struct Flow { y: i64, gap: i64 = 0, fresh: bool = true, first: i64 = -1, list: u64 = 0 }
+
+fn Flow.settle(mut f: Flow, before: i64) {
+    if !f.fresh { f.y += std.num.max(f.gap, before) }
+    f.fresh = false
+    f.gap = 0
+    if f.first < 0 { f.first = f.y }
+}
+
+// Vertical lengths are whole 1/64 points, the unit CSS engines lay out in, so long pages do not drift.
+fn snapped(length: i64) -> i64 { length / 16 * 16 }
+
+fn Settings.em(s: Settings, permille: i64) -> i64 { snapped(s.size * permille / 1000) }
+
+pub fn typeset(doc: Document, mut fonts: Fonts, pictures: Pictures, settings: Settings) -> Scene fails { Refused } {
+    let _ = fonts.primary(REGULAR)?
+    let column = std.num.min(settings.measure, settings.width - 2 * settings.margin)
+    if column < 6 * settings.size { fail unsupported("the page is too narrow for this text size") }
+    let out = Scene { settings, text: std.bytes.Bytes.with_capacity(doc.text.len() + 64) }
+    out.text.push_bytes(doc.text)
+    out.blank = out.say(" ")
+    let flow = Flow { y: settings.margin }
+    out.blocks(doc, mut fonts, pictures, mut flow, Range { from: 0, to: doc.blocks.len() },
+        (settings.width - column) / 2, column)?
+    out.height = flow.y + settings.margin
+    out.lines.sort_by { (a: Line, b: Line) -> std.Ordering => a.y.cmp(b.y) }
+    for line in out.lines { out.tallest = std.num.max(out.tallest, line.height) }
+    out
+}
+
+fn Scene.say(mut out: Scene, text: str) -> Range {
+    let from = out.text.len()
+    out.text.push_str(text)
+    Range { from, to: out.text.len() }
+}
+
+priv fn Scene.blocks(mut out: Scene, doc: Document, mut fonts: Fonts, pictures: Pictures, mut f: Flow,
+                     range: Range, x: i64, width: i64) fails { Refused } {
+    let at = range.from
+    while at < range.to {
+        // The heading that became the title is already set.
+        if at > 0 && doc.blocks[at].id.from == doc.blocks[0].id.from { at = doc.blocks[at].last; continue }
+        let outer = f.first
+        f.first = -1
+        let slot = out.extents.len()
+        out.extents.push(Extent { block: at, y: f.y, h: 0 })
+        out.block(doc, mut fonts, pictures, mut f, at, x, width)?
+        if f.first >= 0 { out.extents[slot] = Extent { block: at, y: f.first, h: f.y - f.first } }
+        else { out.extents[slot].y = f.y }
+        if outer >= 0 { f.first = outer }
+        at = doc.blocks[at].last
+    }
+}
+
+fn Scene.leading(out: Scene, fonts: Fonts, style: TextStyle, permille: i64) -> (i64, i64) fails { Refused } {
+    let slot = fonts.primary(style.role)?
+    let height = snapped(style.size * permille / 1000)
+    let ascent = scaled(fonts.list[slot].ascent, style.size, fonts.list[slot].units)
+    let descent = scaled(fonts.list[slot].descent, style.size, fonts.list[slot].units)
+    (height, (height - ascent - descent) / 2 + ascent)
+}
+
+/// Moves the lines that `fill` broke into the scene at `y` and returns the height they take.
+fn Scene.stack(mut out: Scene, x: i64, y: i64, block: u64, lead: (i64, i64), tab: i64) -> i64 {
+    let top = y
+    for i in 0..out.b.lines.len() {
+        let line = out.b.lines[i]
+        out.lines.push(Line {
+            x: x + line.indent, y: top, height: lead.0, baseline: top + lead.1, tab, frags: line.frags, block
+        })
+        top += lead.0
+    }
+    out.missing += out.b.missing
+    top - y
+}
+
+priv fn Scene.text(mut out: Scene, doc: Document, mut fonts: Fonts, mut f: Flow, at: u64, style: TextStyle,
+                   permille: i64, before: i64, after: i64, x: i64, width: i64) fails { Refused } {
+    let spans = doc.blocks[at].spans
+    if spans.len() == 0 { return }
+    f.settle(before)
+    let _ = out.fill(mut fonts, doc.spans[spans.from..spans.to], style, Fill { width })?
+    let lead = out.leading(fonts, style, permille)?
+    f.y += out.stack(x, f.y, at, lead, 0)
+    f.gap = after
+}
+
+priv fn covers(doc: Document, mut fonts: Fonts, spans: Range, role: u64) -> bool {
+    for i in spans.from..spans.to {
+        let at = doc.spans[i].text.from
+        while at < doc.spans[i].text.to {
+            let c = next_char(doc.text.view_of(), mut at)
+            if c > 32 && (needs_shaping(c) || fonts.try_role(role, c) == 0) { return false }
+        }
+    }
+    true
+}
+
+priv fn Scene.block(mut out: Scene, doc: Document, mut fonts: Fonts, pictures: Pictures, mut f: Flow,
+                    at: u64, x: i64, width: i64) fails { Refused } {
+    let s = out.settings
+    let block = doc.blocks[at]
+    let body = TextStyle { size: s.size }
+    let inside = Range { from: at + 1, to: block.last }
+    match block.kind {
+        .Title => {
+            // A display face covers few scripts. One face for the whole title reads better than two.
+            let style = TextStyle { role: DISPLAY, size: s.em(2700) }
+            let permille = 1080i64
+            if fonts.slots[DISPLAY] == NO_FACE || !covers(doc, mut fonts, block.spans, DISPLAY) {
+                style = TextStyle { role: BOLD, size: s.em(2000) }
+                permille = 1220
+            }
+            out.text(doc, mut fonts, mut f, at, style, permille, 0, s.em(700), x, width)?
+        }
+        .Byline => {
+            let style = TextStyle { size: s.em(880), tint: .Muted }
+            out.text(doc, mut fonts, mut f, at, style, 1450, s.em(700), s.em(900), x, width)?
+            if doc.blocks[0].spans.len() + block.spans.len() > 0 {
+                f.settle(s.em(900))
+                out.areas.push(Area { x, y: f.y, w: width, h: hairline(s), tint: .Rule })
+                f.y += hairline(s)
+                f.gap = s.em(1500)
+            }
+        }
+        .Heading => {
+            let level = std.num.max(1, block.level)
+            let size = match level { 1 => 1700i64, 2 => 1400, 3 => 1180, 4 => 1000, 5 => 920, _ => 860 }
+            let style = TextStyle { role: BOLD, size: s.em(size), tint: if level > 5 { .Muted } else { .Ink } }
+            let before = s.em(if level < 3 { 1700 } else { 1350 })
+            out.text(doc, mut fonts, mut f, at, style, 1270, before, s.em(500), x, width)?
+        }
+        .Code => {
+            out.code(doc, mut fonts, mut f, at, x, width)?
+        }
+        .Rule => {
+            f.settle(s.em(1700))
+            let w = width / 3
+            out.areas.push(Area { x: x + (width - w) / 2, y: f.y, w, h: hairline(s), tint: .Rule })
+            f.y += hairline(s)
+            f.gap = s.em(1700)
+        }
+        .Table => {
+            if block.rows.len() > 0 { out.table(doc, mut fonts, mut f, at, x, width)? }
+        }
+        .Figure => { out.figure(doc, mut fonts, pictures, mut f, at, x, width)? }
+        .Quote => {
+            f.settle(s.em(1000))
+            f.fresh = true
+            let inset = std.num.min(s.em(1200), width / 6)
+            if width - inset < 3 * s.size { fail unsupported("the page is too narrow for its nested blocks") }
+            let bar = out.areas.len()
+            let top = f.y
+            out.areas.push(Area { x, y: top, w: 2 * POINT, h: 0, tint: .Link })
+            out.text(doc, mut fonts, mut f, at, body, s.leading, 0, s.em(850), x + inset, width - inset)?
+            out.blocks(doc, mut fonts, pictures, mut f, inside, x + inset, width - inset)?
+            out.areas[bar].h = f.y - top
+            f.fresh = false
+            f.gap = s.em(1000)
+            return
+        }
+        .List => { out.list(doc, mut fonts, pictures, mut f, at, x, width)?; return }
+        _ => { out.text(doc, mut fonts, mut f, at, body, s.leading, s.em(850), s.em(850), x, width)? }
+    }
+    if inside.len() > 0 { out.blocks(doc, mut fonts, pictures, mut f, inside, x, width)? }
+}
+
+fn hairline(s: Settings) -> i64 { std.num.max(POINT / 2, 1000 * POINT / s.scale) }
+
+priv fn Scene.list(mut out: Scene, doc: Document, mut fonts: Fonts, pictures: Pictures, mut f: Flow,
+                   at: u64, x: i64, width: i64) fails { Refused } {
+    let s = out.settings
+    let block = doc.blocks[at]
+    let body = TextStyle { size: s.size }
+    let around = s.em(if f.list > 0 { 300 } else { 850 })
+    out.text(doc, mut fonts, mut f, at, body, s.leading, around, s.em(300), x, width)?
+    if at + 1 == block.last { return }
+    let count = 0u64
+    let i = at + 1
+    while i < block.last { if doc.blocks[i].kind is .Item { count += 1 }; i = doc.blocks[i].last }
+    let lead = out.leading(fonts, body, s.leading)?
+    let space = s.em(450)
+    let indent = s.em(1500)
+    if block.ordered && count > 0 {
+        let widest = out.say("${block.start + count - 1}.")
+        indent = std.num.max(indent, out.label(mut fonts, widest, body)? + space)
+    }
+    indent = std.num.min(indent, std.num.max(s.em(1000), width / 5))
+    if width - indent < 3 * s.size { fail unsupported("the page is too narrow for its nested blocks") }
+    f.gap = std.num.max(f.gap, around)
+    f.list += 1
+    let number = block.start
+    i = at + 1
+    while i < block.last {
+        let item = doc.blocks[i]
+        if !(item.kind is .Item) {
+            out.blocks(doc, mut fonts, pictures, mut f, Range { from: i, to: item.last }, x + indent, width - indent)?
+            i = item.last
+            continue
+        }
+        let first = out.lines.len()
+        let outer = f.first
+        f.first = -1
+        let slot = out.extents.len()
+        out.extents.push(Extent { block: i, y: f.y, h: 0 })
+        out.text(doc, mut fonts, mut f, i, body, s.leading, s.em(300), s.em(300), x + indent, width - indent)?
+        out.blocks(doc, mut fonts, pictures, mut f, Range { from: i + 1, to: item.last }, x + indent, width - indent)?
+        if f.first < 0 {
+            f.settle(s.em(300))
+            f.y += lead.0
+        }
+        // The marker shares the baseline of the item's first line, whatever block holds it.
+        let baseline = if first < out.lines.len() { out.lines[first].baseline } else { f.first + lead.1 }
+        if block.ordered {
+            let text = out.say("$number.")
+            let w = out.label(mut fonts, text, body)?
+            out.stamp(mut fonts, text, body, x + indent - space - w, baseline, lead)
+        } else {
+            let shape = if f.list == 1 { Dot.Disc } else if f.list == 2 { Dot.Ring } else { Dot.Square }
+            let size = s.em(300)
+            out.bullets.push(Bullet { x: x + indent - space - size, y: baseline - s.em(270) - size / 2, size, shape })
+        }
+        out.extents[slot] = Extent { block: i, y: f.first, h: f.y - f.first }
+        if outer >= 0 { f.first = outer }
+        f.gap = std.num.max(f.gap, s.em(300))
+        number += 1
+        i = item.last
+    }
+    f.list -= 1
+    f.gap = std.num.max(f.gap, around)
+}
+
+priv fn note(text: Range) -> Span { Span { text, units: 0, marks: 0, link: NO_LINK } }
+
+priv fn Scene.label(mut out: Scene, mut fonts: Fonts, text: Range, style: TextStyle) -> i64 fails { Refused } {
+    let frags = out.frags.len()
+    let widest = out.fill(mut fonts, [note(text)], style, Fill { width: 1 << 40, keep: true, pre: true })?
+    out.frags.truncate(frags)
+    widest
+}
+
+// Text the engine adds itself belongs to no block, so selection and search skip it.
+priv fn Scene.stamp(mut out: Scene, mut fonts: Fonts, text: Range, style: TextStyle, x: i64, baseline: i64,
+                    lead: (i64, i64)) {
+    let from = out.frags.len()
+    let index = out.style(style)
+    let pen = Pen {}
+    let at = text.from
+    while at < text.to { let _ = fonts.step(out.text.view_of(), mut at, style, 0, mut pen) }
+    out.frags.push(Frag { x: 0, width: pen.x, text, units: 0, style: index, link: NO_LINK })
+    out.lines.push(Line {
+        x, y: baseline - lead.1, height: lead.0, baseline, tab: 0, frags: Range { from, to: from + 1 }, block: NO_BLOCK
+    })
+}
+
+// Long code lines wrap under a hanging indent. Clipping them would hide text.
+priv fn Scene.code(mut out: Scene, doc: Document, mut fonts: Fonts, mut f: Flow, at: u64, x: i64, width: i64)
+    fails { Refused } {
+    let s = out.settings
+    let spans = doc.blocks[at].spans
+    let style = TextStyle { role: MONO, size: s.em(820), tint: .CodeInk }
+    let column = out.label(mut fonts, out.blank, style)?
+    let pad_x = std.num.min(s.em(900), width / 10)
+    let pad_y = s.em(700)
+    f.settle(s.em(1000))
+    let top = f.y
+    let slot = out.areas.len()
+    out.areas.push(Area { x, y: top, w: width, h: 0, tint: .CodePaper })
+    f.y += pad_y
+    if spans.len() > 0 {
+        let hang = 2 * column
+        let _ = out.fill(mut fonts, doc.spans[spans.from..spans.to], style,
+            Fill { width: width - 2 * pad_x, pre: true, hang, tab: 4 * column })?
+        let lead = out.leading(fonts, style, 1500)?
+        f.y += out.stack(x + pad_x, f.y, at, lead, 4 * column)
+    }
+    f.y += pad_y
+    out.areas[slot].h = f.y - top
+    f.gap = s.em(1000)
+}
+
+priv fn Scene.figure(mut out: Scene, doc: Document, mut fonts: Fonts, pictures: Pictures, mut f: Flow,
+                     at: u64, x: i64, width: i64) fails { Refused } {
+    let s = out.settings
+    let block = doc.blocks[at]
+    if block.picture is .Some(picture) {
+        f.settle(s.em(1200))
+        let raster: Option<u64> = if picture.id is .Some(id) { pictures.find(id) } else { .None }
+        if raster is .Some(index) {
+            let w = picture.width * POINT
+            let h = picture.height * POINT
+            if w == 0 || h == 0 {
+                w = pictures.list[index].width.to_i64() * POINT
+                h = pictures.list[index].height.to_i64() * POINT
+            }
+            if w > width { h = std.num.max(1, h * width / w); w = width }
+            if h > s.tallest { w = std.num.max(1, w * s.tallest / h); h = s.tallest }
+            out.plates.push(Plate {
+                id: index, x, y: f.y, w, h, block: at, units: picture.alt_units
+            })
+            f.y += h
+        } else {
+            // Without pixels the description takes the picture's place.
+            let style = TextStyle { role: ITALIC, size: s.em(900), tint: .Muted }
+            let pad = std.num.min(s.em(900), width / 10)
+            let known = picture.alt.len() > 0
+            let text = if known { picture.alt } else { out.say("Picture unavailable") }
+            let _ = out.fill(mut fonts, [note(text)], style, Fill { width: width - 2 * pad })?
+            let lead = out.leading(fonts, style, 1450)?
+            let top = f.y
+            f.y += pad
+            f.y += out.stack(x + pad, f.y, if known { at } else { NO_BLOCK }, lead, 0)
+            f.y += pad
+            let line = hairline(s)
+            out.areas.push(Area { x, y: top, w: width, h: line, tint: .Rule })
+            out.areas.push(Area { x, y: f.y - line, w: width, h: line, tint: .Rule })
+            out.areas.push(Area { x, y: top, w: line, h: f.y - top, tint: .Rule })
+            out.areas.push(Area { x: x + width - line, y: top, w: line, h: f.y - top, tint: .Rule })
+        }
+        f.gap = s.em(1200)
+    }
+    let caption = TextStyle { size: s.em(880), tint: .Muted }
+    if block.spans.len() > 0 {
+        if block.picture.is_some() { f.gap = 0 }
+        out.text(doc, mut fonts, mut f, at, caption, 1450, s.em(500), s.em(1200), x, width)?
+    }
+}

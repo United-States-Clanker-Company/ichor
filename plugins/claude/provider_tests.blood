@@ -2,11 +2,17 @@ namespace claude
 
 test "Claude collects only text, rejects truncation, and sanitizes terminal output" {
     let raw = r#"{"role":"assistant","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"Hello!"}]}"#
-    assert reply(raw)? == "Hello!"
+    assert read(raw)?.answer()? == "Hello!"
     let part = raw.replace("end_turn", "max_tokens")
-    let partial = try reply(part)
+    let partial = try { read(part)?.answer()? }
     assert partial.is_err()
     let unsafe_text = raw.replace("Hello!", r#"\u001b[2J"#)
-    let control = try reply(unsafe_text)
+    let control = try { read(unsafe_text)?.answer()? }
     assert control.is_err()
+}
+
+test "Claude reports the whole input and names a refusal" {
+    let raw = r#"{"role":"assistant","model":"m","stop_reason":"refusal","content":[],"usage":{"input_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":5,"output_tokens":6}}"#
+    let r = read(raw)?
+    assert r.outcome == .Declined && r.input_tokens == 12 && r.cached_tokens == 4 && r.output_tokens == 6
 }

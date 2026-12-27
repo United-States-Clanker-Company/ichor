@@ -1,0 +1,119 @@
+namespace bloodletter
+
+// Line break classes from UAX #14, reduced to those that matter for scripts drawn here.
+@derive(Copy, Eq)
+enum Break {
+    Letter, Digit, Open, Close, Paren, Exclaim, Infix, Slash, After, Hyphen, Dash, Quote, Glue,
+    Zero, Ellipsis, Prefix, Postfix, Ideograph, Nonstarter, Attach
+}
+
+// Brackets come in pairs of neighbours. The parity of the opening one differs by block.
+fn bracket_class(c: u32) -> Option<Break> {
+    let even = (c >= 0x2768 && c <= 0x2775) || (c >= 0x27E6 && c <= 0x27EF) || (c >= 0x29D8 && c <= 0x29DB) ||
+        c == 0x29FC || c == 0x29FD || (c >= 0x3008 && c <= 0x3011) || (c >= 0x3014 && c <= 0x301B)
+    let odd = c == 0x169B || c == 0x169C || c == 0x207D || c == 0x207E || c == 0x208D || c == 0x208E ||
+        c == 0x2329 || c == 0x232A || (c >= 0x2983 && c <= 0x2998) || (c >= 0xFE35 && c <= 0xFE44) ||
+        c == 0xFE47 || c == 0xFE48 || (c >= 0xFE59 && c <= 0xFE5E) || c == 0xFF5F || c == 0xFF60
+    if !even && !odd { return .None }
+    .Some(if (c % 2 == 1) == odd { .Open } else { .Close })
+}
+
+/// Spaces other than U+0020 that hang past the end of a line rather than starting the next.
+fn is_hanging(c: u32) -> bool {
+    (c >= 0x2000 && c <= 0x200A) || c == 0x1680 || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+// Hyphens, word separators and punctuation of class BA outside ASCII.
+fn breaks_after(c: u32) -> bool {
+    (is_hanging(c) && c != 0x2007 && c != 0x202F) || c == 0x58A || c == 0x1361 || c == 0x1400 || (c >= 0x16EB && c <= 0x16ED) ||
+        c == 0x2010 || c == 0x2012 || c == 0x2013 || c == 0x2027 || c == 0x2056 ||
+        (c >= 0x2058 && c <= 0x205E && c != 0x205C) || (c >= 0x2CFA && c <= 0x2CFF && c != 0x2CFD) ||
+        (c >= 0x2E0E && c <= 0x2E19 && c != 0x2E16 && c != 0x2E18) || (c >= 0x2E2A && c <= 0x2E2D) ||
+        c == 0x2E30 || c == 0x2E31 || c == 0x2E33 || c == 0x2E34 || (c >= 0x2E3C && c <= 0x2E3E) ||
+        c == 0x2E40 || c == 0x2E41 || (c >= 0x2E43 && c <= 0x2E4A) || c == 0x2E4C || c == 0x2E4E || c == 0x2E4F ||
+        c == 0xA60D || c == 0xA60F || (c >= 0x10100 && c <= 0x10102) || c == 0x1039F || c == 0x103D0
+}
+
+fn break_class(c: u32) -> Break {
+    if c < 0x80 {
+        return match c {
+            '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => .Digit,
+            '(' | '[' | '{' => .Open,
+            ')' | ']' => .Paren,
+            '}' => .Close,
+            '!' | '?' => .Exclaim,
+            ',' | '.' | ':' | ';' => .Infix,
+            '/' => .Slash,
+            '|' => .After,
+            '-' => .Hyphen,
+            '"' | '\'' => .Quote,
+            '$' | '+' | '\\' => .Prefix,
+            '%' => .Postfix,
+            _ => .Letter
+        }
+    }
+    if is_mark(c) || c == 0x200D || (c >= 0xFE00 && c <= 0xFE0F) { return .Attach }
+    if bracket_class(c) is .Some(class) { return class }
+    if breaks_after(c) { return .After }
+    if c < 0x2000 {
+        return match c {
+            0xA0 | 0x34F => .Glue,
+            0xA1 | 0xBF => .Open,
+            0xAB | 0xBB => .Quote,
+            0xA2 | 0xB0 => .Postfix,
+            0xA3 | 0xA4 | 0xA5 | 0xB1 => .Prefix,
+            _ => .Letter
+        }
+    }
+    if c < 0x2E80 {
+        return match c {
+            0x200B => .Zero,
+            0x2007 | 0x2011 | 0x202F | 0x2060 | 0xFEFF => .Glue,
+            0x2014 => .Dash,
+            0x2018 | 0x2019 | 0x201B | 0x201C | 0x201D | 0x201F | 0x2039 | 0x203A => .Quote,
+            0x201A | 0x201E | 0x2045 => .Open,
+            0x2046 => .Close,
+            0x2024 | 0x2025 | 0x2026 => .Ellipsis,
+            0x2030 | 0x2031 | 0x2032 | 0x2033 | 0x2034 | 0x2103 => .Postfix,
+            0x203C | 0x203D | 0x2047 | 0x2048 | 0x2049 => .Nonstarter,
+            0x2044 => .Infix,
+            0x20AC | 0x2116 | 0x2212 | 0x2213 => .Prefix,
+            _ => if c >= 0x20A0 && c <= 0x20CF { .Prefix } else { .Letter }
+        }
+    }
+    match c {
+        0x3001 | 0x3002 | 0x301E | 0x301F | 0xFE50 | 0xFE52 | 0xFF09 | 0xFF0C | 0xFF0E | 0xFF3D | 0xFF5D |
+            0xFF61 | 0xFF63 | 0xFF64 => .Close,
+        0x301D | 0xFF08 | 0xFF3B | 0xFF5B | 0xFF62 => .Open,
+        0xFF01 | 0xFF1F => .Exclaim,
+        0x3005 | 0x301C | 0x303B | 0x303C | 0x309B | 0x309C | 0x309D | 0x309E | 0x30A0 | 0x30FB | 0x30FC |
+            0x30FD | 0x30FE | 0xFE54 | 0xFE55 | 0xFF1A | 0xFF1B | 0xFF65 | 0xFF9E | 0xFF9F => .Nonstarter,
+        0xFEFF => .Glue,
+        _ => if c <= 0xA4CF || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) ||
+            (c >= 0xFF00 && c <= 0xFFEF) || c >= 0x1F000 { .Ideograph } else { .Letter }
+    }
+}
+
+/// Whether a line may end between two adjacent characters that no space separates. `lead` is
+/// the class before `a`, or none when `a` begins a word.
+fn may_break(lead: Option<Break>, a: Break, b: Break) -> bool {
+    if a is .Zero { return true }
+    if b is .Zero | .Attach | .Glue | .Close | .Paren | .Exclaim | .Infix | .Slash | .Quote | .Ellipsis |
+        .Nonstarter | .After | .Hyphen { return false }
+    if a is .Glue | .Open | .Quote { return false }
+    if a is .Dash { return !(b is .Dash) }
+    if b is .Dash { return true }
+    match a {
+        // A hyphen that begins a word belongs to it, as in "-v".
+        .Hyphen => !(b is .Digit) && lead.is_some(),
+        .After => true,
+        .Slash => !(b is .Digit),
+        .Infix => !(b is .Letter | .Digit),
+        .Paren => !(b is .Letter | .Digit),
+        .Letter | .Attach => b is .Ideograph,
+        .Digit => b is .Ideograph,
+        .Prefix => b is .Prefix | .Postfix,
+        .Postfix => !(b is .Letter | .Digit | .Open),
+        _ => true
+    }
+}

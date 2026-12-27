@@ -12,3 +12,4 @@
 /ichor
 .kevbot/
 /.build/
+__pycache__/

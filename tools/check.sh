@@ -11,6 +11,7 @@ blood check
 blood lint
 blood test
 blood build headless.main --opt 3 -o "$work/ichor"
+blood build reader.main --opt 3 -o "$work/reader"
 
 # Bloodletter must also work without the browser, plugins or workspace.
 cp -R engine/bloodletter "$work/bloodletter"
@@ -25,7 +26,8 @@ python3 tests/visual/compare_pixels.py "$old" "$new"
 for binary in "$old" "$new"; do
     "$binary" --frames examples/field.html 12 'A train' 12 'B train' > "$binary.ppm"
     for provider in chatgpt claude; do
-        env -i "$binary" --ask "$provider" examples/field.html 'Where did the light disappear?' --preview > "$binary.$provider"
+        # The old build names a model its provider has retired. Everything else must match.
+        env -i FLINT_OPENAI_MODEL=gpt-6.1-terra "$binary" --ask "$provider" examples/field.html 'Where did the light disappear?' --preview > "$binary.$provider"
     done
 done
 for suffix in ppm chatgpt claude; do
@@ -33,6 +35,8 @@ for suffix in ppm chatgpt claude; do
 done
 echo "Frame stream and both offline previews matched"
 python3 tests/integration/test_plugins.py .
+
+python3 -B tests/integration/test_reader.py "$work/reader"
 
 python3 -B -m unittest discover -s tests/integration -p 'test_benchmarks.py'
 mkdir -p .perf

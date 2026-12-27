@@ -12,24 +12,22 @@ test "render fits the document and reflows at the requested width" {
     }
 }
 
-test "previews use full lines below the fold and honor the right edge" {
-    let html = "<style>p {margin-bottom: 900px}</style><p>TOP</p><b>ENDx</b>"
-    provide { std.sys.Process.Test, std.sys.Env.Test } {
-        for provider in ["chatgpt", "claude"] {
-            let body = std.text.from_utf8(respond(["preview", "36", provider.clone(), "Where?"], html)?)?
-            assert body.contains("TOP") && body.contains("END") && !body.contains("ENDx")
-        }
-    }
-}
-
 test "invalid modes, extra arguments and oversized frames fail closed" {
     provide { std.sys.Process.Test, std.sys.Env.Test } {
-        let valid = action(["send", "960", "claude", "question"])?
-        assert valid is .Ask { provider: .Claude, mode: .Send }
         let bad = try action(["typo", "960", "chatgpt", "question"])
-        let extra = try action(["send", "960", "claude", "question", "--preview"])
+        let extra = try action(["render", "960", "claude"])
         let tall: Option<Vec<u8>> = try respond(["render", "120"], "<style>p {padding: 4096px}</style><p>x</p>")
         let wide: Option<Vec<u8>> = try respond(["render", "4097"], "")
         assert bad.is_err() && extra.is_err() && tall.is_none() && wide.is_none()
     }
+}
+
+test "context commands take their own arguments and limits" {
+    let compose = action(["compose", "claude"])?
+    let deliver = action(["deliver", "chatgpt", "00"])?
+    assert compose is .Compose { provider: .Claude } && deliver is .Deliver { provider: .ChatGPT }
+    assert input_limit(compose) == 1048576 && input_limit(deliver) == 4194304 && input_limit(.Render) == 65536
+    let extra = try action(["compose", "claude", "x"])
+    let missing = try action(["deliver", "claude"])
+    assert extra.is_err() && missing.is_err()
 }

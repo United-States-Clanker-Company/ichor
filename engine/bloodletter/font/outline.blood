@@ -1,0 +1,143 @@
+namespace bloodletter
+
+@derive(Copy)
+struct OutlinePoint { x: f32, y: f32, on: bool }
+
+struct Outline { points: Vec<OutlinePoint> = [], ends: Vec<u64> = [] }
+
+@derive(Copy)
+struct Affine { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0 }
+
+const MAX_POINTS: u64 = 20000
+const MAX_PARTS: u64 = 256
+
+@inline
+priv fn fixed14(v: u64) -> f32 { signed16(v).to_f32() / 16384.0 }
+
+fn Font.outline(f: Font, glyph: u64) -> Outline fails { Refused } {
+    let out = Outline {}
+    let parts = 0u64
+    f.add_outline(glyph, Affine {}, 0, mut parts, mut out)?
+    out
+}
+
+priv fn Font.add_outline(f: Font, glyph: u64, t: Affine, depth: u64, mut parts: u64, mut out: Outline)
+    fails { Refused } {
+    let d = f.data.view_of()
+    if glyph >= f.glyphs { fail malformed("glyph index is out of range") }
+    let from = if f.long_loca { be32(d, f.loca.at + glyph * 4) } else { be16(d, f.loca.at + glyph * 2) * 2 }
+    let to = if f.long_loca { be32(d, f.loca.at + glyph * 4 + 4) } else { be16(d, f.loca.at + glyph * 2 + 2) * 2 }
+    if from == to { return }
+    if to < from || to > f.glyf.len || to - from < 10 { fail malformed("glyph $glyph is out of range") }
+    parts += 1
+    if parts > MAX_PARTS { fail over_limit("glyph $glyph has too many parts") }
+    let g = d[f.glyf.at + from..f.glyf.at + to]
+    let contours = signed16(be16(g, 0))
+    if contours < 0 { return f.add_parts(glyph, g, t, depth, mut parts, mut out)? }
+    let count = contours.to_u64()
+    if count == 0 { return }
+    let base = out.points.len()
+    let total = be16(g, 10 + count * 2 - 2) + 1
+    let at = 10 + count * 2
+    if at + 2 > g.len() || base + total > MAX_POINTS { fail malformed("glyph $glyph is truncated") }
+    let last = 0u64
+    for i in 0..count {
+        let end = be16(g, 10 + i * 2) + 1
+        if end <= last || end > total { fail malformed("glyph $glyph has invalid contours") }
+        out.ends.push(base + end)
+        last = end
+    }
+    at += 2 + be16(g, at)
+    let flags = Vec.with_capacity<u8>(total)
+    while flags.len() < total {
+        if at >= g.len() { fail malformed("glyph $glyph is truncated") }
+        let flag = g[at]
+        at += 1
+        let repeat = 1u64
+        if flag & 8 != 0 {
+            if at >= g.len() { fail malformed("glyph $glyph is truncated") }
+            repeat += g[at].to_u64()
+            at += 1
+        }
+        if flags.len() + repeat > total { fail malformed("glyph $glyph has too many flags") }
+        for _ in 0..repeat { flags.push(flag) }
+    }
+    let xs = Vec.with_capacity<i64>(total)
+    read_axis(g, flags, 2, 16, mut at, mut xs)?
+    let ys = Vec.with_capacity<i64>(total)
+    read_axis(g, flags, 4, 32, mut at, mut ys)?
+    for i in 0..total {
+        let x = xs[i].to_f32()
+        let y = ys[i].to_f32()
+        out.points.push(OutlinePoint {
+            x: x * t.a + y * t.c + t.x, y: x * t.b + y * t.d + t.y, on: flags[i] & 1 != 0
+        })
+    }
+}
+
+priv fn read_axis(g: [u8], flags: [u8], short: u8, same: u8, mut at: u64, mut out: Vec<i64>) fails { Refused } {
+    let value = 0i64
+    for flag in flags {
+        if flag & short != 0 {
+            if at >= g.len() { fail malformed("glyph coordinates are truncated") }
+            let step = g[at].to_i64()
+            at += 1
+            value += if flag & same != 0 { step } else { 0 - step }
+        } else if flag & same == 0 {
+            if at + 2 > g.len() { fail malformed("glyph coordinates are truncated") }
+            value += signed16(be16(g, at))
+            at += 2
+        }
+        out.push(value)
+    }
+}
+
+priv fn Font.add_parts(f: Font, glyph: u64, g: [u8], t: Affine, depth: u64, mut parts: u64, mut out: Outline)
+    fails { Refused } {
+    if depth >= 8 { fail over_limit("glyph $glyph nests too deeply") }
+    let at = 10u64
+    loop {
+        if at + 4 > g.len() { fail malformed("glyph $glyph is truncated") }
+        let flags = be16(g, at)
+        let child = be16(g, at + 2)
+        at += 4
+        if flags & 2 == 0 { fail unsupported("glyph $glyph aligns its parts by point") }
+        let dx = 0i64
+        let dy = 0i64
+        if flags & 1 != 0 {
+            dx = signed16(be16(g, at))
+            dy = signed16(be16(g, at + 2))
+            at += 4
+        } else {
+            let pair = be16(g, at)
+            dx = signed16((pair >> 8) << 8) / 256
+            dy = signed16((pair & 0xFF) << 8) / 256
+            at += 2
+        }
+        let part = Affine {}
+        if flags & 8 != 0 {
+            part.a = fixed14(be16(g, at))
+            part.d = part.a
+            at += 2
+        } else if flags & 0x40 != 0 {
+            part.a = fixed14(be16(g, at))
+            part.d = fixed14(be16(g, at + 2))
+            at += 4
+        } else if flags & 0x80 != 0 {
+            part.a = fixed14(be16(g, at))
+            part.b = fixed14(be16(g, at + 2))
+            part.c = fixed14(be16(g, at + 4))
+            part.d = fixed14(be16(g, at + 6))
+            at += 8
+        }
+        if at > g.len() { fail malformed("glyph $glyph is truncated") }
+        let x = dx.to_f32()
+        let y = dy.to_f32()
+        f.add_outline(child, Affine {
+            a: part.a * t.a + part.b * t.c, b: part.a * t.b + part.b * t.d,
+            c: part.c * t.a + part.d * t.c, d: part.c * t.b + part.d * t.d,
+            x: x * t.a + y * t.c + t.x, y: x * t.b + y * t.d + t.y
+        }, depth + 1, mut parts, mut out)?
+        if flags & 0x20 == 0 { break }
+    }
+}

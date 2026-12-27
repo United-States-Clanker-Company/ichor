@@ -1,0 +1,123 @@
+id	kind	held_out	query	pages	passage
+q001	phrase	0	last writer wins conflict handler	d039	last writer wins
+q002	phrase	0	wretched citizens of constantinople dragged before mehmed	d186	wretched citizens
+q003	phrase	1	mountain in the middle of the sea old sundanese text	d157	a mountain in the middle of the sea
+q004	phrase	0	early bird and night owl are called chronotypes	d115	"early bird"
+q005	phrase	0	closer letter spacing than traditional foundry practice	d187	closer letter spacing than
+q006	phrase	1	wrapped pile-of-files format	d292	wrapped pile-of-files
+q007	phrase	0	agents for pope clement calculated the number of dead	d153,m03	agents for Pope Clement
+q008	phrase	0	benign warnings mask real warnings	d295	benign warnings mask
+q009	phrase	1	too much ceremony and a lot of work, luckily rust has a feature called references	d327	too much ceremony
+q010	phrase	0	another giant squid named archie caught off the falkland islands	d188	"Archie"
+q011	phrase	0	most widely consumed beverage after plain drinking water	d117	After plain drinking water
+q012	phrase	1	vital force called ferments within yeast cells pasteur	d147	"ferments"
+q013	phrase	0	city built on seven hills traversed by trams 25th of april bridge	d262	built on seven hills
+q014	phrase	0	octopus as a symbol for a powerful and manipulative organisation	d161	powerful and manipulative
+q015	phrase	1	index might produce false matches and it is necessary to check the actual table row	d307	might produce false matches
+q016	phrase	0	planner is currently not very smart about such cases	d299	not very smart about such cases
+q017	phrase	0	crash testing seeks to demonstrate database will not go corrupt	d293	Crash testing seeks
+q018	phrase	1	daughter of a teacher and a lumberman from white sulphur springs	d225	White Sulphur Springs
+q019	meaning	0	changes survive a power cut once the save is confirmed	d020	Durability guarantees
+q020	meaning	0	two programs on one computer can't talk to each other directly for safety	d019	prevent direct communication
+q021	meaning	1	apple's kernel runs bsd inside the core rather than as separate servers	d031	doesn't use Mach as a microkernel
+q022	meaning	0	making route finding faster by giving up the guarantee of the shortest route	d073	at the expense of optimality||approximate shortest paths
+q023	meaning	0	sorting short chunks with a simpler method before combining them	d093	insertion sort is used
+q024	meaning	1	hearing your own heartbeat or jaw in your ear	d132	own muscle contractions or pulse||heartbeat
+q025	meaning	0	space probe sent back garbled status readings	d119	"mysterious" and "peculiar"||telemetr
+q026	meaning	0	how many spinning devices keep the orbiting observatory pointed steadily	d122	rate-sensing gyroscopes
+q027	meaning	1	does needle therapy help people who can't fall asleep	d125	Acupuncture is often promoted
+q028	meaning	0	how old whales are when they can start having babies	d154	age of sexual maturity
+q029	meaning	0	japanese prints made by a team of carvers and publishers rather than one artist	d175	teams of artisans||divided into four groups
+q030	meaning	1	cafe drink with foamy milk poured on top	d237	Cappuccino is espresso
+q031	meaning	0	teenager had surgery to be tall enough for japanese wrestling	d219	Takeji Harada
+q032	meaning	0	investors threw money at anything with a web address in its name	d106	".com" suffix
+q033	meaning	1	free apps that make their money from extras you buy inside	d089	in-app purchases
+q034	meaning	0	woman who put together the first photo of a collapsed star	d233	Katie Bouman
+q035	meaning	0	mongols burned a trading city and it later became a capital again	d179	Samarkand burned
+q036	meaning	1	armoured trains in the russian civil war	d180	armored trains
+q037	meaning	0	why stone pillars in old cathedrals came to look alike	d178	could have the same design
+q038	meaning	0	student left university lab to start the first big browser company	d070	left NCSA
+q039	meaning	1	selling company shares for the first time in several countries with different laws	d128	Multinational IPOs
+q040	meaning	0	a reader that never finishes stops the log from being cleaned up	d283	prevent a checkpointer from making progress||long-running read transaction
+q041	meaning	0	wiping the start of the undo file instead of removing it	d284	overwriting the rollback journal header||Zeroing
+q042	meaning	1	hash table holding borrowed things must not outlive them	d331	must be valid for at least as long as the hash map
+q043	meaning	0	changing a value that several owners share	d336	Rc<T> holds only immutable values||multiple owners
+q044	meaning	0	each callback ends up with its own copy of the variable	d360	new lexical environment for each callback
+q045	meaning	1	sending an upload bit by bit while the request is open	d359	a chunk at a time||ReadableStream as the body
+q046	meaning	0	more elements on the page makes positioning them slower	d367	the greater the number of nodes
+q047	meaning	0	setting when a browser should forget a site's saved data	d349,d088	expiration date or time period||Expires attribute defines||Max-Age
+q048	meaning	1	busiest place to begin walking the pilgrim trail in spain	d270	start on the Camino Frances in Sarria
+q049	meaning	0	pasta with cured pork, cheese and eggs	d276	pecorino romano, eggs
+q050	meaning	0	special diet turns an ordinary larva into the ruler of the hive	d255,d181	royal jelly
+q051	meaning	1	program written for a machine that was never made	d254	This machine was never built
+q052	meaning	0	law forcing parents to immunise their children in victorian england	d243	every child had to be vaccinated
+q053	meaning	0	insect eating plant might be listed as endangered	d191	Endangered Species Act
+q054	meaning	1	medieval looking letters lost out to roman type	d194	Roman typefaces grew in popularity
+q055	site	0	sqlite.org long running reader blocks checkpoint	d283	prevent a checkpointer from making progress||long-running read transaction
+q056	site	0	wikivoyage flights to tbilisi	d268	International flights go to Tbilisi
+q057	site	1	coffee on simple wikipedia	d237	-
+q058	site	0	mdn flex-shrink example	d352	flex-shrink
+q059	site	0	python docs sqlite cursor shortcut methods	d316	shortcut methods
+q060	site	1	rust book lifetimes	d334	-
+q061	site	0	postgresql.org index types gin	d296	GIN
+q062	site	0	wikibooks kimchi	d280	-
+q063	site	1	black death on factmirror.example	m03	-
+q064	site	0	site:sqlite.org isolation	d287	-
+q065	site	0	rfc-editor http caching	d340	-
+q066	site	1	kyoto station loop bus on wikivoyage	d261	Keihan Loop Bus
+q067	date	0	poetry yesterday morning	d209	-
+q068	date	0	write-ahead logging yesterday	d309	-
+q069	date	1	explosion in siberia I read about yesterday	d169	-
+q070	date	0	painter I read about last tuesday	d174	-
+q071	date	0	webassembly support in browsers last tuesday	d099	99% of tracked web browsers||in all major browsers
+q072	date	1	postgres page from last saturday	d304	-
+q073	date	0	that sorting article from last friday	d087,d256	-
+q074	date	0	compiler on sunday	d235	-
+q075	date	1	rust ownership monday	d327	-
+q076	date	0	black hole november	d233	-
+q077	date	0	bees in october	d255	-
+q078	date	1	sleep article a couple of weeks ago	d115,d246	-
+q079	date	0	index types late january	d296	-
+q080	date	0	database normalization last month	d006	-
+q081	date	1	hash functions 3 days ago	d080	-
+q082	date	0	telescope article from november	d122	-
+q083	date	0	octopus between christmas and new year	d161	-
+q084	date	1	query optimizer in november	m01	-
+q085	date	0	bamboo in december	m09	-
+q086	typo	0	databse normalisation	d006	-
+q087	typo	0	helvetca typeface letter spacing	d187	letter spacing
+q088	typo	1	tectonic plaets rise in the atlantic seafloor ewing	d166	Maurice Ewing
+q089	typo	0	krakatoa erruption	d157	-
+q090	typo	0	circadian rythm free running	d126	free-running||Free-running
+q091	typo	1	gothic architechture four-part rib vault columns	d178	four-part rib vault
+q092	typo	0	postgres partitoning sub-partitions	d308	sub-partition
+q093	typo	0	recursve with query working table	d311	working table
+q094	typo	1	impresionist women painters morisot	d156	Morisot
+q095	typo	0	libary of alexandria hypatia students	d158	Hypatia
+q096	typo	0	katherine jonson born west virginia	d225	White Sulphur Springs
+q097	typo	1	boudlering grades v-scale	d203	V-scale
+q098	typo	0	javascipt array reduce callback	d363	"reducer" callback
+q099	typo	0	indexeddb cusor direction	d355	the direction that you want to iterate
+q100	typo	1	sourdoh starter bakers percent	d277	true percent
+q101	typo	0	tinitus muscle contraction sounds	d132	muscle contraction
+q102	mixed	0	clustered index article on sqlite.org last week	d289	-
+q103	mixed	0	mdn closures from january	d360	-
+q104	mixed	1	wikipedia page about ravens I read on monday	d196	raven
+q105	mixed	0	the simple wikipedia one about vaccines last friday	d243	-
+q106	mixed	0	mirror site page on the plague from december	m03	-
+q107	mixed	1	python page about caching function results last tuesday	d322	-
+q108	mixed	0	postgres docs on false matches in full text indexes last month	d307	false matches
+q109	mixed	0	rust smart pointer counting owners in october	d335	-
+q110	mixed	1	travel guide to a portuguese city late january	d262	-
+q111	mixed	0	korean cabbage recipe before christmas	d280	-
+q112	mixed	0	fetch request body streaming from mdn in february	d359	ReadableStream
+q113	mixed	1	google's replacement for tcp early october	d097	-
+q114	mixed	0	go stones how many black and white in february	d184	181 black stones
+q115	mixed	0	explain cost of index scan vs sequential scan and sort in february	d300	12% more expensive||sequential-scan-and-sort
+q116	mixed	1	vampire novel lawyer goes to the castle in november	d205	newly qualified English solicitor
+q117	mixed	0	whaling ship crew foreigners in november	d210	Five were foreigners
+q118	mixed	0	swiss typeface around thanksgiving	d187	-
+q119	mixed	1	tls handshke client hello mid november	d074	ClientHello
+q120	mixed	0	page replacment last tuesday	d033	-
+q121	mixed	0	edinburgh guide last night	d258	-
+q122	mixed	1	signing in without passwords tuesday evening	d100	-

@@ -1,0 +1,41 @@
+namespace reader
+
+// Reads until `buffer` holds `size` bytes. The buffer grows with what arrives, not with what a
+// frame announces.
+priv fn receive(mut buffer: std.bytes.Bytes, size: u64) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    while buffer.len() < size {
+        if std.sys.Stdio.read_in_max(mut buffer, size - buffer.len())? == 0 { return false }
+    }
+    true
+}
+
+/// Serves one document over standard input and output until the host closes the pipe.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let session = Session.new()
+    let buffer = std.bytes.Bytes.new()
+    try {
+        loop {
+            buffer.clear()
+            if !receive(mut buffer, HEADER)? {
+                if buffer.is_empty() { break 0 }
+                std.sys.Stdio.write_out(refusal("framing", "request header is truncated"))?
+                break 1
+            }
+            let header = std.bytes.Reader.new(buffer)
+            let size = (header.u32_be() ?? 0).to_u64()
+            let kind = header.u8() ?? 0
+            buffer.clear()
+            if size > payload_limit(kind) {
+                std.sys.Stdio.write_out(refusal("framing", "request is larger than its limit"))?
+                break 1
+            }
+            if !receive(mut buffer, size)? {
+                std.sys.Stdio.write_out(refusal("framing", "request is truncated"))?
+                break 1
+            }
+            std.sys.Stdio.write_out(session.answer(kind, buffer))?
+        }
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}

@@ -1,0 +1,133 @@
+namespace bloodletter
+
+const MAX_REPLY: u64 = 33554432
+
+/// Writes a length as points with two decimals.
+fn push_points(mut out: std.bytes.Bytes, length: i64) {
+    let v = scaled(length, 100, POINT)
+    if v < 0 { out.push_byte('-'); v = 0 - v }
+    out.push_i64(v / 100)
+    let rest = (v % 100).to_u8()
+    if rest == 0 { return }
+    out.push_byte('.')
+    out.push_byte('0' + rest / 10)
+    if rest % 10 != 0 { out.push_byte('0' + rest % 10) }
+}
+
+priv fn push_string(mut out: std.bytes.Bytes, text: [u8]) {
+    std.json.push_str_with(mut out, std.text.from_utf8_lossy(text), std.json.PutStrOptions {})
+}
+
+fn Document.id(doc: Document, block: u64) -> [u8] {
+    let id = doc.blocks[block].id
+    doc.ids.view_range(id.from, id.to)
+}
+
+priv fn push_rect(mut out: std.bytes.Bytes, doc: Document, block: u64, units: u64, count: u64,
+                  x: i64, y: i64, w: i64, h: i64) {
+    out.push_str("{\"b\":")
+    push_string(mut out, doc.id(block))
+    out.push_str(",\"o\":")
+    out.push_u64(units)
+    out.push_str(",\"n\":")
+    out.push_u64(count)
+    out.push_str(",\"x\":")
+    push_points(mut out, x)
+    out.push_str(",\"y\":")
+    push_points(mut out, y)
+    out.push_str(",\"w\":")
+    push_points(mut out, w)
+    out.push_str(",\"h\":")
+    push_points(mut out, h)
+}
+
+/// Describes what is drawn between two device rows, one JSON object per line in document order.
+/// `b`, `o` and `n` name a block and a UTF-16 range of its own text. The rectangle is in points.
+/// `c` holds the caret offset from `x` before each UTF-16 unit and after the last. `l` is a link,
+/// `p` a picture.
+pub fn Scene.geometry(s: Scene, doc: Document, mut fonts: Fonts, pictures: Pictures, top: i64, rows: i64)
+    -> std.bytes.Bytes fails { Refused } {
+    if rows < 1 || top < 0 || top + rows > s.pixel_height() { fail malformed("range lies outside the page") }
+    let above = s.settings.units(top)
+    let below = s.settings.units(top + rows)
+    let out = std.bytes.Bytes.new()
+    for p in s.plates {
+        if p.y >= below || p.y + p.h <= above { continue }
+        push_rect(mut out, doc, p.block, 0, p.units, p.x, p.y, p.w, p.h)
+        out.push_str(",\"p\":")
+        out.push_u64(pictures.list[p.id].id)
+        out.push_str("}\n")
+    }
+    let lines = Vec.new<Line>()
+    let i = s.first_line(above - s.tallest)
+    while i < s.lines.len() && s.lines[i].y < below {
+        let line = s.lines[i]
+        if line.y + line.height > above && line.block != NO_BLOCK { lines.push(line) }
+        i += 1
+    }
+    lines.sort_by { (a: Line, b: Line) -> std.Ordering => a.frags.from.cmp(b.frags.from) }
+    let carets = Vec.new<i64>()
+    for line in lines {
+        for n in line.frags.from..line.frags.to {
+            let frag = s.frags[n]
+            let style = s.styles[frag.style]
+            carets.clear()
+            let pen = Pen { x: frag.x }
+            let at = frag.text.from
+            while at < frag.text.to {
+                let before = pen.x
+                let g = fonts.step(s.text.view_of(), mut at, style, line.tab, mut pen)
+                // Kerning moves a letter before it is drawn, so its caret moves with it.
+                let caret = if g.end > g.x && g.end == pen.x { g.x } else { before }
+                carets.push(caret - frag.x)
+                if g.c > 0xFFFF { carets.push(caret - frag.x) }
+            }
+            push_rect(mut out, doc, line.block, frag.units, carets.len(), line.x + frag.x, line.y, frag.width, line.height)
+            out.push_str(",\"c\":[")
+            for c in carets { push_points(mut out, c); out.push_byte(',') }
+            push_points(mut out, frag.width)
+            out.push_byte(']')
+            if frag.link != NO_LINK {
+                out.push_str(",\"l\":")
+                push_string(mut out, doc.links[frag.link])
+            }
+            out.push_str("}\n")
+        }
+        if out.len() > MAX_REPLY { fail over_limit("geometry for this range is larger than 32 MiB") }
+    }
+    out
+}
+
+/// The layout summary: page size, characters no font can draw, and where each block landed.
+pub fn Scene.summary(s: Scene, doc: Document) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"height\":")
+    push_points(mut out, s.height)
+    out.push_str(",\"pixel_width\":")
+    out.push_i64(s.pixel_width())
+    out.push_str(",\"pixel_height\":")
+    out.push_i64(s.pixel_height())
+    out.push_str(",\"lines\":")
+    out.push_u64(s.lines.len())
+    out.push_str(",\"missing\":")
+    out.push_u64(s.missing)
+    out.push_str(",\"unknown\":[")
+    for i in 0..s.unknown.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_u64(s.unknown[i].to_u64())
+    }
+    out.push_str("],\"blocks\":[")
+    for i in 0..s.extents.len() {
+        let e = s.extents[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_byte('[')
+        push_string(mut out, doc.id(e.block))
+        out.push_byte(',')
+        push_points(mut out, e.y)
+        out.push_byte(',')
+        push_points(mut out, e.h)
+        out.push_byte(']')
+    }
+    out.push_str("]}")
+    out
+}

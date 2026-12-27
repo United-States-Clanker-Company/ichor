@@ -1,0 +1,273 @@
+namespace bloodletter
+
+// A font whose every letter is a square half an em wide, so widths are easy to state. Glyph
+// c - 31 draws c, glyph 1 is the space, and format 12 adds U+1F600 as another square.
+fn block_font(wide: bool) -> Vec<u8> {
+    let glyphs = 96u64
+    let square = Vec.new<u8>()
+    for v in [1u16, 100, 0, 400, 300, 3, 0] { square.push_u16_be(v) }
+    for flag in [1u8, 1, 1, 1] { square.push(flag) }
+    for v in [100i64, 300, 0, -300, 0, 0, 300, 0] { square.push_u16_be(v.to_u16()) }
+    let loca = Vec.new<u8>()
+    let glyf = Vec.new<u8>()
+    for i in 0..glyphs {
+        loca.push_u32_be(glyf.len().to_u32())
+        if i != 1 { glyf.push_bytes(square) }
+    }
+    loca.push_u32_be(glyf.len().to_u32())
+    let head = zeros(54)
+    head.put_u16_be(18, 1000)
+    head.put_u16_be(50, 1)
+    let hhea = zeros(36)
+    hhea.put_u16_be(4, 800)
+    hhea.put_u16_be(6, (0i64 - 200).to_u16())
+    hhea.put_u16_be(34, 1)
+    let maxp = zeros(6)
+    maxp.put_u16_be(4, glyphs.to_u16())
+    let hmtx = zeros(4 + (glyphs - 1) * 2)
+    hmtx.put_u16_be(0, 500)
+    let cmap = Vec.new<u8>()
+    for v in [0u16, 1, 3] { cmap.push_u16_be(v) }
+    cmap.push_u16_be(if wide { 10 } else { 1 })
+    cmap.push_u32_be(12)
+    if wide {
+        for v in [12u16, 0] { cmap.push_u16_be(v) }
+        for v in [40u32, 0, 2, 32, 126, 1, 0x1F600, 0x1F600, 95] { cmap.push_u32_be(v) }
+    } else {
+        for v in [4u16, 32, 0, 4, 4, 1, 0, 126, 0xFFFF, 0, 32, 0xFFFF, 0xFFE1, 1, 0, 0] { cmap.push_u16_be(v) }
+    }
+    let names = ["cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp"]
+    let tables = [move cmap, move glyf, move head, move hhea, move hmtx, move loca, move maxp]
+    let out = Vec.new<u8>()
+    out.push_u32_be(0x00010000)
+    for v in [7u16, 0, 0, 0] { out.push_u16_be(v) }
+    let at = 12 + 7 * 16u64
+    for i in 0..tables.len() {
+        out.push_str(names[i])
+        out.push_u32_be(0)
+        out.push_u32_be(at.to_u32())
+        out.push_u32_be(tables[i].len().to_u32())
+        at += tables[i].len()
+    }
+    for table in tables { out.push_bytes(table) }
+    out
+}
+
+fn zeros(n: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    out.resize_u8(n, 0)
+    out
+}
+
+fn block_fonts() -> Fonts fails { Refused } {
+    let fonts = Fonts.new()
+    fonts.add(REGULAR, block_font(true))?
+    fonts
+}
+
+fn page_of(blocks: str) -> str {
+    "{\"ichor_document\":1,\"title\":\"\",\"source\":\"https://example.com/\",\"captured\":0,\"omitted\":[],\"blocks\":[$blocks]}"
+}
+
+fn paragraph(text: str) -> str { "{\"id\":\"p1\",\"kind\":\"paragraph\",\"spans\":[{\"t\":\"$text\"}]}" }
+
+// Ten-point text in letters five points wide. The margin is zero, so a column of n letters is 5n points.
+fn narrow(letters: i64, scale: i64) -> Settings {
+    Settings { width: letters * 5 * POINT, scale, size: 10 * POINT, measure: letters * 5 * POINT, margin: 0, leading: 1000 }
+}
+
+fn lines_of(text: str, letters: i64) -> Vec<str> fails { Refused } {
+    let fonts = block_fonts()?
+    let scene = Scene { settings: Settings {}, text: std.bytes.Bytes.from_vec(std.bytes.of_str(text)) }
+    let span = Span { text: Range { from: 0, to: text.len() }, units: 0, marks: 0, link: NO_LINK }
+    let _ = scene.fill(mut fonts, [span], TextStyle { size: 10 * POINT }, Fill { width: letters * 5 * POINT })?
+    let out = Vec.new<str>()
+    for line in scene.b.lines {
+        let words = std.bytes.Bytes.new()
+        for i in line.frags.from..line.frags.to {
+            words.push_bytes(scene.text.view_range(scene.frags[i].text.from, scene.frags[i].text.to))
+        }
+        out.push(std.text.from_utf8_lossy(words))
+    }
+    out
+}
+
+fn refused(json: str) -> Option<Refusal> {
+    match try decode_document(json) { .Ok(_) => .None, .Err(e) => .Some(e.kind) }
+}
+
+test "documents that break the contract are refused with a reason" {
+    assert refused(page_of("")).is_none()
+    assert refused(page_of(paragraph("ok"))).is_none()
+    assert refused(page_of("").replace("\"ichor_document\":1", "\"ichor_document\":2")) == .Some(.Unsupported)
+    assert refused(page_of("").replace("\"title\":\"\",", "")) == .Some(.Malformed)
+    assert refused(page_of("").replace("\"title\"", "\"direction\":\"rtl\",\"title\"")) == .Some(.Unsupported)
+    for bad in [
+        r#"{"id":"p1","kind":"video"}"#, r#"{"kind":"rule"}"#, r#"{"id":"p1","kind":"rule","onclick":"x"}"#,
+        r#"{"id":"p1","kind":"rule","kind":"rule"}"#, r#"{"id":"p1","kind":"rule","text":"lost"}"#,
+        r#"{"id":"p1","kind":"paragraph","rows":[[{"spans":[]}]]}"#, r#"{"id":"p1","kind":"code","spans":[{"t":"lost"}]}"#,
+        r#"{"id":"p1","kind":"paragraph","spans":[{"t":"a","m":["blink"]}]}"#, r#"{"id":"p1","kind":"heading","level":7}"#,
+        r#"{"id":"p1","kind":"paragraph","spans":[{"t":"\ud800"}]}"#, r#"{"id":"p1","kind":"paragraph","spans":[{"t":"a\u0000"}]}"#,
+        r#"{"id":"p1","kind":"table","rows":[[{"spans":[],"colspan":65}]]}"#
+    ] { assert refused(page_of(bad)) == .Some(.Malformed) }
+    let deep = r#"{"id":"q","kind":"quote"}"#
+    for _ in 0u64..15 { deep = "{\"id\":\"q\",\"kind\":\"quote\",\"blocks\":[$deep]}" }
+    assert refused(page_of(deep)).is_none()
+    assert refused(page_of("{\"id\":\"q\",\"kind\":\"quote\",\"blocks\":[$deep]}")) == .Some(.Limit)
+}
+
+test "every truncation of a document is refused" {
+    let whole = page_of(r#"{"id":"t","kind":"table","rows":[[{"spans":[{"t":"é","m":["em"],"h":"https://e.x/"}],"header":true}]]}"#)
+    let d: [u8] = whole
+    assert refused(whole).is_none()
+    for n in 0..d.len() { assert (try decode_document(d[..n])).is_err() }
+}
+
+test "cmap formats 4 and 12 find the same letters" {
+    let short = open_font(block_font(false))?
+    let long = open_font(block_font(true))?
+    for c in 0u32..0x300 {
+        assert short.glyph_of(c) == long.glyph_of(c)
+        assert short.glyph_of(c) == if c >= 32 && c <= 126 { c.to_u64() - 31 } else { 0 }
+    }
+    assert long.glyph_of(0x1F600) == 95 && short.glyph_of(0x1F600) == 0
+}
+
+test "every truncation of a font is refused" {
+    for wide in [false, true] {
+        let whole = block_font(wide)
+        for n in 0..whole.len() { assert (try open_font(whole.view_of()[..n].to_vec())).is_err() }
+        assert (try open_font(move whole)).is_ok()
+    }
+}
+
+test "a damaged outline counts as a missing character" {
+    let data = block_font(true)
+    let glyf = font_table(data, "glyf")?
+    // The outline of 'B' claims more contours than its bytes hold.
+    data.put_u16_be(glyf.at + 34 * 34, 9000)
+    let fonts = Fonts.new()
+    fonts.add(REGULAR, move data)?
+    let doc = decode_document(page_of(paragraph("ABBA é")))?
+    let scene = typeset(doc, mut fonts, Pictures.new(), narrow(20, 1000))?
+    assert scene.missing() == 3
+    assert scene.unknown().len() == 2 && scene.unknown()[0] == 'B' && scene.unknown()[1] == 0xE9
+}
+
+test "coverage is the exact area of a square" {
+    let shape = Outline { ends: [4] }
+    for p in [(0.5f32, 0.25f32), (2.5, 0.25), (2.5, 1.0), (0.5, 1.0)] {
+        shape.points.push(OutlinePoint { x: p.0, y: p.1, on: true })
+    }
+    let out = Vec.new<u8>()
+    let cells = Coverage {}
+    let mask = cells.draw(shape, 1.0, 0.0, mut out)
+    assert mask.left == 0 && mask.width == 3 && mask.top == -1
+    // Three quarters of a row, half a column at either side.
+    assert out[0] == 96 && out[1] == 191 && out[2] == 96
+}
+
+test "lines break at spaces and after hyphens but never inside numbers" {
+    assert lines_of("one two  three", 7)? == ["one two", "three"]
+    assert lines_of("  lead and trail  ", 40)? == ["lead and trail"]
+    assert lines_of("well-known", 6)? == ["well-", "known"]
+    assert lines_of("a -v b", 3)? == ["a", "-v", "b"]
+    assert lines_of("in 1-2 (x) y", 6)? == ["in 1-2", "(x) y"]
+    assert lines_of("a,b.c d!", 5)? == ["a,b.c", "d!"]
+    assert lines_of("one\ntwo", 40)? == ["one", "two"]
+}
+
+test "a word wider than its column breaks between letters and loses none" (seed: u64) {
+    let word = ""
+    for i in 0..30 + seed * 7 { word.push(["a", "b", "c", "d", "e"][(i * (seed + 3)) % 5]) }
+    let lines = lines_of("x $word y", 8)?
+    let joined = std.text.join(lines, "")
+    assert joined.replace(" ", "") == "x${word}y"
+    for line in lines { assert line.len() <= 8 }
+}
+
+test "layout does not depend on the display scale" {
+    let fonts = block_fonts()?
+    let doc = decode_document(page_of(paragraph("some words that wrap over several lines of text")))?
+    let one = typeset(doc, mut fonts, Pictures.new(), narrow(12, 1000))?
+    let two = typeset(doc, mut fonts, Pictures.new(), narrow(12, 2000))?
+    assert one.height == two.height && one.lines.len() == two.lines.len()
+    for i in 0..one.frags.len() { assert one.frags[i].text.to == two.frags[i].text.to }
+    assert two.pixel_height() == 2 * one.pixel_height()
+}
+
+test "bands of any height join into the same page" (seed: u64) {
+    let fonts = block_fonts()?
+    let doc = decode_document(page_of(r#"{"id":"q","kind":"quote","blocks":[{"id":"a","kind":"paragraph","spans":[{"t":"link text that wraps","h":"https://e.x/"},{"t":" raised","m":["sup","strike"]}]}]},{"id":"l","kind":"list","blocks":[{"id":"i","kind":"item","spans":[{"t":"one"}]}]},{"id":"c","kind":"code","text":"a\n\tb"},{"id":"f","kind":"figure","image":{"id":4,"alt":"x","width":9,"height":7}}"#))?
+    let pictures = Pictures.new()
+    let rgb = Vec.new<u8>()
+    for i in 0u64..5 * 3 * 3 { rgb.push((i * 5).to_u8()) }
+    pictures.add(4, 5, 3, move rgb)?
+    let scene = typeset(doc, mut fonts, pictures, Settings { scale: 1500, ..narrow(24, 1000) })?
+    let height = scene.pixel_height()
+    let whole = Vec.new<u8>()
+    let ink = Ink.new()
+    scene.band(mut fonts, pictures, mut ink, 0, height, mut whole)?
+    let parts = Vec.new<u8>()
+    let y = 0i64
+    while y < height {
+        let rows = std.num.min(height - y, 1 + ((y + 3) * (seed.to_i64() + 5)) % 17)
+        scene.band(mut fonts, pictures, mut ink, y, rows, mut parts)?
+        y += rows
+    }
+    assert parts == whole
+    assert (try scene.band(mut fonts, pictures, mut ink, height, 1, mut parts)).is_err()
+}
+
+test "geometry names UTF-16 ranges and links" {
+    let fonts = block_fonts()?
+    let doc = decode_document(page_of(r#"{"id":"p1","kind":"paragraph","spans":[{"t":"a😀 "},{"t":"go","h":"https://e.x/"}]}"#))?
+    let scene = typeset(doc, mut fonts, Pictures.new(), narrow(20, 1000))?
+    let text = scene.geometry(doc, mut fonts, Pictures.new(), 0, scene.pixel_height())?.to_str()?
+    assert text == "{\"b\":\"p1\",\"o\":0,\"n\":4,\"x\":0,\"y\":0,\"w\":15,\"h\":10,\"c\":[0,5,5,10,15]}\n{\"b\":\"p1\",\"o\":4,\"n\":2,\"x\":15,\"y\":0,\"w\":10,\"h\":10,\"c\":[0,5,10],\"l\":\"https://e.x/\"}\n"
+}
+
+test "spanning cells keep later cells in their own columns" {
+    let fonts = block_fonts()?
+    let doc = decode_document(page_of(r#"{"id":"t","kind":"table","rows":[[{"spans":[{"t":"tall"}],"rowspan":2},{"spans":[{"t":"b"}]},{"spans":[{"t":"c"}]}],[{"spans":[{"t":"wide"}],"colspan":2}],[{"spans":[{"t":"x"}]},{"spans":[{"t":"y"}]},{"spans":[{"t":"z"}]}]]}"#))?
+    let scene = typeset(doc, mut fonts, Pictures.new(), narrow(60, 1000))?
+    let x = Vec.new<i64>()
+    let lines = scene.lines.clone()
+    lines.sort_by { (a: Line, b: Line) -> std.Ordering => a.frags.from.cmp(b.frags.from) }
+    for line in lines { x.push(line.x) }
+    // tall, b, c, wide, x, y, z
+    assert x.len() == 7
+    assert x[0] == x[4] && x[1] == x[3] && x[1] == x[5] && x[2] == x[6]
+    assert lines[0].y == lines[1].y && lines[3].y > lines[1].y && lines[4].y > lines[3].y
+}
+
+test "tables too wide for the page are refused, not squeezed into letters" {
+    let fonts = block_fonts()?
+    let cells = std.text.join([r#"{"spans":[{"t":"wordy"}]}"# for _ in 0u64..40], ",")
+    let doc = decode_document(page_of("{\"id\":\"t\",\"kind\":\"table\",\"rows\":[[$cells]]}"))?
+    match try typeset(doc, mut fonts, Pictures.new(), narrow(40, 1000)) {
+        .Ok(_) => { assert false }
+        .Err(e) => { assert e.kind == Refusal.Unsupported }
+    }
+}
+
+test "export repeats byte for byte and refuses missing characters" {
+    let fonts = block_fonts()?
+    let doc = decode_document(page_of(paragraph("Hello, page. More words follow here.")))?
+    let (sheet, settings) = decode_sheet("{}")?
+    let first = Vec.new<u8>()
+    export_pdf(doc, mut fonts, Pictures.new(), sheet, settings, mut first)?
+    let second = Vec.new<u8>()
+    export_pdf(doc, mut fonts, Pictures.new(), sheet, settings, mut second)?
+    assert first == second && first.len() > 500
+    let accented = decode_document(page_of(paragraph("é")))?
+    assert (try export_pdf(accented, mut fonts, Pictures.new(), sheet, settings, mut second)).is_err()
+}
+
+test "layout settings reject unknown keys and unreasonable values" {
+    assert decode_settings("{\"width\":700,\"scale\":2,\"colors\":{\"ink\":\"#aB01ff\"}}")?.colors[1] == 0xAB01FF
+    for bad in ["{}", "{\"width\":1}", "{\"width\":700,\"scale\":9}", "{\"width\":700,\"zoom\":1}",
+                "{\"width\":700,\"colors\":{\"ink\":\"red\"}}", "{\"width\":700}x", "[]"] {
+        assert (try decode_settings(bad)).is_err()
+    }
+}

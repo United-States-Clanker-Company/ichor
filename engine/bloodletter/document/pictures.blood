@@ -1,0 +1,25 @@
+namespace bloodletter
+
+const MAX_PICTURE_BYTES: u64 = 134217728
+
+struct Raster { id: u64, width: u64, height: u64, rgb: Vec<u8> }
+
+/// Decoded pictures supplied by the host as packed RGB.
+pub struct Pictures { list: Vec<Raster> = [], bytes: u64 = 0 }
+
+pub fn Pictures.new() -> Pictures { Pictures {} }
+
+pub fn Pictures.add(mut p: Pictures, id: u64, width: u64, height: u64, move rgb: Vec<u8>) fails { Refused } {
+    if width < 1 || height < 1 || width > 16384 || height > 16384 { fail malformed("picture dimensions are out of range") }
+    if rgb.len() != width * height * 3 { fail malformed("picture bytes do not match its dimensions") }
+    if p.bytes + rgb.len() > MAX_PICTURE_BYTES { fail over_limit("pictures exceed 128 MiB") }
+    if p.find(id).is_some() { fail malformed("picture $id was already supplied") }
+    if p.list.len() >= 4096 { fail over_limit("document has more than 4096 pictures") }
+    p.bytes += rgb.len()
+    p.list.push(Raster { id, width, height, rgb: move rgb })
+}
+
+fn Pictures.find(p: Pictures, id: u64) -> Option<u64> {
+    for i in 0..p.list.len() { if p.list[i].id == id { return .Some(i) } }
+    .None
+}

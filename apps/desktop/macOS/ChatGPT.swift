@@ -10,15 +10,28 @@ import WebKit
     private(set) var status = Status.loading
     private(set) var webView: WKWebView?
 
-    var isPresented = false {
+    /// The current profile's website data, so its ChatGPT sign-in belongs to it and is deleted with it.
+    var store = WKWebsiteDataStore.nonPersistent() {
         didSet {
-            guard isPresented, webView == nil else { return }
-            let view = WKWebView()
-            view.navigationDelegate = self
-            view.underPageBackgroundColor = .black
-            webView = view
-            goHome()
+            guard store !== oldValue, webView != nil else { return }
+            webView?.stopLoading()
+            webView = nil
+            if isPresented { begin() }
         }
+    }
+
+    var isPresented = false {
+        didSet { if isPresented, webView == nil { begin() } }
+    }
+
+    private func begin() {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = self
+        view.underPageBackgroundColor = .black
+        webView = view
+        goHome()
     }
 
     func goHome() {

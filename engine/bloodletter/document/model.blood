@@ -1,0 +1,413 @@
+namespace bloodletter
+
+pub const DOCUMENT_VERSION: u64 = 1
+const MAX_BYTES: u64 = 4194304
+const MAX_TEXT: u64 = 2097152
+const MAX_BLOCKS: u64 = 20000
+const MAX_DEPTH: u64 = 16
+const MAX_COLUMNS: u64 = 64
+const MAX_CELLS: u64 = 200000
+const MAX_SPANS: u64 = 400000
+
+@derive(Copy, Eq)
+enum Kind { Title, Byline, Heading, Paragraph, List, Item, Quote, Code, Table, Figure, Rule }
+
+const STRONG: u64 = 1
+const EM: u64 = 2
+const CODE: u64 = 4
+const SUB: u64 = 8
+const SUP: u64 = 16
+const MARK: u64 = 32
+const STRIKE: u64 = 64
+
+@derive(Copy)
+struct Range { from: u64 = 0, to: u64 = 0 }
+
+fn Range.len(r: Range) -> u64 { r.to - r.from }
+
+/// Text of one style. `units` is its UTF-16 offset inside the block's own text.
+@derive(Copy)
+struct Span { text: Range, units: u64, marks: u64, link: u64 }
+
+const NO_LINK: u64 = 0xFFFFFFFF
+
+@derive(Copy)
+struct Cell { spans: Range, header: bool, columns: u64, rows: u64 }
+
+@derive(Copy)
+struct Picture { id: Option<u64>, width: i64, height: i64, alt: Range, alt_units: u64 }
+
+/// Blocks are stored in document order. A block's descendants run up to `last`.
+@derive(Copy)
+struct Block {
+    kind: Kind, id: Range = Range {}, last: u64 = 0, level: u64 = 0, ordered: bool = false,
+    start: u64 = 1, spans: Range = Range {}, rows: Range = Range {}, picture: Option<Picture> = .None
+}
+
+/// A decoded PageDocument. Its text, identities and links are plain data.
+pub struct Document {
+    text: std.bytes.Bytes, ids: std.bytes.Bytes, title: Range, blocks: Vec<Block>, spans: Vec<Span>,
+    rows: Vec<Range>, cells: Vec<Cell>, links: Vec<str>
+}
+
+pub fn Document.title(doc: Document) -> str {
+    std.text.from_utf8_lossy(doc.text.view_range(doc.title.from, doc.title.to))
+}
+
+struct Decoder { doc: Document, scratch: std.bytes.Bytes, units: u64, characters: u64 }
+
+priv fn wrong(e: std.json.Bad) -> Refused { malformed("invalid document JSON at byte ${e.at}") }
+
+priv fn key_of(raw: Option<[u8]>, names: [str]) -> Option<u64> fails { Refused } {
+    let .Some(key) = raw else { return .None }
+    for i in 0..names.len() {
+        if std.json.key_eq(key, names[i]) { return .Some(i) }
+    }
+    fail malformed("unknown document field")
+}
+
+/// The next member of the open object, as an index into `names`. Each may appear once.
+fn next_key(mut p: std.json.Pull, names: [str], mut seen: u64) -> Option<u64> fails { Refused } {
+    let raw = try { p.next_field_key()? } catch { e => fail wrong(e) }
+    let .Some(key) = key_of(raw, names)? else { return .None }
+    let bit = 1u64 << key
+    if seen & bit != 0 { fail malformed("document repeats the field ${names[key]}") }
+    seen |= bit
+    .Some(key)
+}
+
+fn enter_object(mut p: std.json.Pull) fails { Refused } {
+    try { p.enter_object()? } catch { e => fail wrong(e) }
+}
+
+fn next_item(mut p: std.json.Pull) -> bool fails { Refused } {
+    let kind = try { p.next_elem_kind()? } catch { e => fail wrong(e) }
+    kind.is_some()
+}
+
+fn enter_array(mut p: std.json.Pull) fails { Refused } {
+    try { p.enter_array()? } catch { e => fail wrong(e) }
+}
+
+/// Consumes a null, which Swift and JSON both use for an absent value.
+fn absent(mut p: std.json.Pull) -> bool fails { Refused } {
+    try {
+        if p.peek_kind()? != std.json.Kind.Null { return false }
+        p.read_null()?
+        true
+    } catch { e => fail wrong(e) }
+}
+
+fn read_count(mut p: std.json.Pull, least: u64, most: u64) -> u64 fails { Refused } {
+    let n = try { p.read_u64()? } catch { e => fail wrong(e) }
+    if n < least || n > most { fail malformed("document number $n is out of range") }
+    n
+}
+
+fn read_flag(mut p: std.json.Pull) -> bool fails { Refused } {
+    try { p.read_bool()? } catch { e => fail wrong(e) }
+}
+
+fn read_text(mut p: std.json.Pull) -> str fails { Refused } {
+    try { p.read_str()? } catch { e => fail wrong(e) }
+}
+
+fn utf16_len(text: [u8]) -> u64 {
+    let n = 0u64
+    for b in text {
+        if b & 0xC0 != 0x80 { n += 1 }
+        if b >= 0xF0 { n += 1 }
+    }
+    n
+}
+
+// Appends a string to the document's text. Control characters other than tab and newline never
+// survive the host's validation, so their presence means the bytes came from elsewhere.
+priv fn Decoder.text(mut s: Decoder, mut p: std.json.Pull) -> Range fails { Refused } {
+    let from = s.doc.text.len()
+    let bytes = try { p.read_str_bytes(mut s.scratch)? } catch { e => fail wrong(e) }
+    s.characters += bytes.len()
+    if s.characters > MAX_TEXT { fail over_limit("document has more than 2 MiB of text") }
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if (b < 32 && b != 9 && b != 10) || b == 127 || (b == 0xC2 && bytes[i + 1] < 0xA0) {
+            fail malformed("document text contains a control character")
+        }
+    }
+    s.doc.text.push_bytes(bytes)
+    s.scratch.clear()
+    Range { from, to: s.doc.text.len() }
+}
+
+priv fn Decoder.push(mut s: Decoder, text: str) -> Range {
+    let from = s.doc.text.len()
+    s.doc.text.push_str(text)
+    Range { from, to: s.doc.text.len() }
+}
+
+priv fn mark_bit(name: str) -> u64 fails { Refused } {
+    match name {
+        "strong" => STRONG, "em" => EM, "code" => CODE, "sub" => SUB, "sup" => SUP,
+        "mark" => MARK, "strike" => STRIKE,
+        _ => fail malformed("unknown text mark")
+    }
+}
+
+priv fn Decoder.spans(mut s: Decoder, mut p: std.json.Pull) -> Range fails { Refused } {
+    let from = s.doc.spans.len()
+    if absent(mut p)? { return Range { from, to: from } }
+    enter_array(mut p)?
+    while next_item(mut p)? {
+        if s.doc.spans.len() >= MAX_SPANS { fail over_limit("document has too many text spans") }
+        let span = Span { text: Range {}, units: s.units, marks: 0, link: NO_LINK }
+        let seen = 0u64
+        enter_object(mut p)?
+        while next_key(mut p, ["t", "m", "h"], mut seen)? is .Some(key) {
+            if key == 0 {
+                span.text = s.text(mut p)?
+                s.units += utf16_len(s.doc.text.view_range(span.text.from, span.text.to))
+                continue
+            }
+            if absent(mut p)? { continue }
+            if key == 1 {
+                enter_array(mut p)?
+                while next_item(mut p)? { span.marks |= mark_bit(read_text(mut p)?)? }
+                continue
+            }
+            let link = read_text(mut p)?
+            if link.len() > 4096 { fail over_limit("document link is longer than 4096 bytes") }
+            let count = s.doc.links.len()
+            if count == 0 || s.doc.links[count - 1] != link { s.doc.links.push(move link) }
+            span.link = s.doc.links.len() - 1
+        }
+        if seen & 1 == 0 { fail malformed("text span has no text") }
+        if span.text.len() > 0 { s.doc.spans.push(span) }
+    }
+    Range { from, to: s.doc.spans.len() }
+}
+
+priv fn Decoder.cells(mut s: Decoder, mut p: std.json.Pull) -> Range fails { Refused } {
+    let from = s.doc.cells.len()
+    enter_array(mut p)?
+    while next_item(mut p)? {
+        if s.doc.cells.len() >= MAX_CELLS { fail over_limit("document has too many table cells") }
+        if s.doc.cells.len() - from >= MAX_COLUMNS { fail over_limit("table has more than 64 columns") }
+        // Cells in a row read as "a | b" in the block's own text.
+        if s.doc.cells.len() > from { s.units += 3 }
+        let cell = Cell { spans: Range {}, header: false, columns: 1, rows: 1 }
+        let seen = 0u64
+        enter_object(mut p)?
+        while next_key(mut p, ["spans", "header", "colspan", "rowspan"], mut seen)? is .Some(key) {
+            if key == 0 { cell.spans = s.spans(mut p)?; continue }
+            if absent(mut p)? { continue }
+            match key {
+                1 => cell.header = read_flag(mut p)?,
+                2 => cell.columns = read_count(mut p, 1, MAX_COLUMNS)?,
+                _ => cell.rows = read_count(mut p, 1, 1000)?
+            }
+        }
+        if seen & 1 == 0 { fail malformed("table cell has no spans") }
+        s.doc.cells.push(cell)
+    }
+    Range { from, to: s.doc.cells.len() }
+}
+
+priv fn Decoder.table(mut s: Decoder, mut p: std.json.Pull) -> Range fails { Refused } {
+    let from = s.doc.rows.len()
+    enter_array(mut p)?
+    while next_item(mut p)? {
+        if s.doc.rows.len() >= MAX_CELLS { fail over_limit("document has too many table rows") }
+        if s.doc.rows.len() > from { s.units += 1 }
+        let row = s.cells(mut p)?
+        s.doc.rows.push(row)
+    }
+    Range { from, to: s.doc.rows.len() }
+}
+
+priv fn Decoder.picture(mut s: Decoder, mut p: std.json.Pull) -> Picture fails { Refused } {
+    let out = Picture { id: .None, width: 0, height: 0, alt: Range {}, alt_units: 0 }
+    let seen = 0u64
+    enter_object(mut p)?
+    while next_key(mut p, ["alt", "width", "height", "id"], mut seen)? is .Some(key) {
+        match key {
+            0 => {
+                out.alt = s.text(mut p)?
+                out.alt_units = utf16_len(s.doc.text.view_range(out.alt.from, out.alt.to))
+            }
+            1 => out.width = read_count(mut p, 0, 100000)?.to_i64(),
+            2 => out.height = read_count(mut p, 0, 100000)?.to_i64(),
+            _ => if !absent(mut p)? { out.id = .Some(read_count(mut p, 0, 0xFFFFFFFF)?) }
+        }
+    }
+    if seen & 7 != 7 { fail malformed("picture needs alt, width and height") }
+    out
+}
+
+priv fn kind_of(name: str) -> Kind fails { Refused } {
+    match name {
+        "heading" => .Heading, "paragraph" => .Paragraph, "list" => .List, "item" => .Item,
+        "quote" => .Quote, "code" => .Code, "table" => .Table, "figure" => .Figure, "rule" => .Rule,
+        _ => fail malformed("unknown block kind")
+    }
+}
+
+priv fn Decoder.block(mut s: Decoder, mut p: std.json.Pull, depth: u64) fails { Refused } {
+    if depth > MAX_DEPTH { fail over_limit("document nests more than 16 blocks") }
+    let index = s.doc.blocks.len()
+    if index >= MAX_BLOCKS { fail over_limit("document has more than 20000 blocks") }
+    s.doc.blocks.push(Block { kind: .Rule })
+    let block = Block { kind: .Rule }
+    let code = Range {}
+    let seen = 0u64
+    s.units = 0
+    enter_object(mut p)?
+    while next_key(mut p, ["id", "kind", "level", "ordered", "start", "spans", "text", "language",
+                           "rows", "image", "blocks"], mut seen)? is .Some(key) {
+        if key > 1 && absent(mut p)? { continue }
+        match key {
+            0 => {
+                let id = read_text(mut p)?
+                if id.is_empty() || id.len() > 64 { fail malformed("block identity must have 1 to 64 bytes") }
+                block.id.from = s.doc.ids.len()
+                s.doc.ids.push_str(id)
+                block.id.to = s.doc.ids.len()
+            }
+            1 => block.kind = kind_of(read_text(mut p)?)?,
+            2 => block.level = read_count(mut p, 1, 6)?,
+            3 => block.ordered = read_flag(mut p)?,
+            4 => block.start = read_count(mut p, 0, 1000000)?,
+            5 => block.spans = s.spans(mut p)?,
+            6 => code = s.text(mut p)?,
+            7 => if read_text(mut p)?.len() > 128 { fail malformed("code language is too long") },
+            8 => { s.units = 0; block.rows = s.table(mut p)? }
+            9 => block.picture = .Some(s.picture(mut p)?),
+            _ => {
+                enter_array(mut p)?
+                while next_item(mut p)? { s.block(mut p, depth + 1)? }
+            }
+        }
+    }
+    if seen & 3 != 3 { fail malformed("block needs an id and a kind") }
+    // Content on a kind that never shows it would vanish without a trace.
+    let misplaced = (code.len() > 0 && block.kind != Kind.Code) ||
+        (block.rows.len() > 0 && block.kind != Kind.Table) ||
+        (block.picture.is_some() && block.kind != Kind.Figure) ||
+        (block.spans.len() > 0 && block.kind is .Code | .Table | .Rule)
+    if misplaced { fail malformed("block carries content its kind does not show") }
+    if block.kind is .Code && code.len() > 0 {
+        let at = s.doc.spans.len()
+        s.doc.spans.push(Span { text: code, units: 0, marks: 0, link: NO_LINK })
+        block.spans = Range { from: at, to: at + 1 }
+    }
+    if block.picture is .Some(picture) {
+        // The caption follows the description in the block's own text.
+        if picture.alt.len() > 0 {
+            for i in block.spans.from..block.spans.to { s.doc.spans[i].units += picture.alt_units + 1 }
+        }
+    }
+    block.last = s.doc.blocks.len()
+    s.doc.blocks[index] = block
+}
+
+priv fn same_text(a: [u8], b: [u8]) -> bool {
+    std.text.from_utf8_lossy(a).trim() == std.text.from_utf8_lossy(b).trim()
+}
+
+pub fn decode_document(json: [u8]) -> Document fails { Refused } {
+    if json.len() > MAX_BYTES { fail over_limit("document is larger than 4 MiB") }
+    try { std.bytes.validate_utf8(json)? } catch { std.Malformed { .. } => fail malformed("document is not UTF-8") }
+    let s = Decoder {
+        doc: Document {
+            text: std.bytes.Bytes.new(), ids: std.bytes.Bytes.new(), title: Range {},
+            blocks: [Block { kind: .Title }, Block { kind: .Byline }], spans: [], rows: [], cells: [], links: []
+        },
+        scratch: std.bytes.Bytes.new(), units: 0, characters: 0
+    }
+    let p = std.json.Pull.with_surrogates(json, .Reject)
+    let byline = Range {}
+    let site = Range {}
+    let seen = 0u64
+    enter_object(mut p)?
+    while next_key(mut p, ["ichor_document", "title", "source", "captured", "omitted", "blocks",
+                           "byline", "site", "language", "direction"], mut seen)? is .Some(key) {
+        match key {
+            0 => if read_count(mut p, 0, 0xFFFFFFFF)? != DOCUMENT_VERSION {
+                fail unsupported("unsupported document version")
+            },
+            1 => s.doc.title = s.text(mut p)?,
+            2 => { let _ = read_text(mut p)? }
+            3 => { let _ = try { p.read_f64()? } catch { e => fail wrong(e) } }
+            4 => {
+                enter_array(mut p)?
+                while next_item(mut p)? {
+                    let fields = 0u64
+                    enter_object(mut p)?
+                    while next_key(mut p, ["kind", "count"], mut fields)? is .Some(field) {
+                        if field == 0 { let _ = read_text(mut p)? }
+                        else { let _ = read_count(mut p, 0, 0x7FFFFFFFFFFFFFFF)? }
+                    }
+                }
+            }
+            5 => {
+                enter_array(mut p)?
+                while next_item(mut p)? { s.block(mut p, 1)? }
+            }
+            _ => {
+                if absent(mut p)? { continue }
+                match key {
+                    6 => byline = s.text(mut p)?,
+                    7 => site = s.text(mut p)?,
+                    8 => { let _ = read_text(mut p)? }
+                    _ => if read_text(mut p)? == "rtl" { fail unsupported("right-to-left documents are not supported") }
+                }
+            }
+        }
+    }
+    if !p.at_end() { fail malformed("document has trailing bytes") }
+    if seen & 63 != 63 { fail malformed("document is missing a required field") }
+    s.heading(byline, site)
+    move s.doc
+}
+
+priv fn plain(text: Range, units: u64) -> Span { Span { text, units, marks: 0, link: NO_LINK } }
+
+// The title and byline precede the page's own blocks. A page that opens with its title as a
+// heading keeps that heading in the title's place instead of saying it twice.
+priv fn Decoder.heading(mut s: Decoder, byline: Range, site: Range) {
+    let id = s.doc.ids.len()
+    s.doc.ids.push_str("titlebyline")
+    let title = Block { kind: .Title, id: Range { from: id, to: id + 5 }, last: 1 }
+    let from = s.doc.spans.len()
+    if s.doc.title.len() > 0 { s.doc.spans.push(plain(s.doc.title, 0)) }
+    title.spans = Range { from, to: s.doc.spans.len() }
+    if s.doc.blocks.len() > 2 && s.doc.blocks[2].kind is .Heading && s.doc.blocks[2].last == 3 {
+        let words = std.bytes.Bytes.new()
+        for i in s.doc.blocks[2].spans.from..s.doc.blocks[2].spans.to {
+            let text = s.doc.spans[i].text
+            words.push_bytes(s.doc.text.view_range(text.from, text.to))
+        }
+        if same_text(words, s.doc.text.view_range(s.doc.title.from, s.doc.title.to)) {
+            title.id = s.doc.blocks[2].id
+            title.spans = s.doc.blocks[2].spans
+            s.doc.blocks[2].spans = Range {}
+        }
+    }
+    s.doc.blocks[0] = title
+    from = s.doc.spans.len()
+    let units = 0u64
+    if byline.len() > 0 {
+        s.doc.spans.push(plain(byline, 0))
+        units = utf16_len(s.doc.text.view_range(byline.from, byline.to))
+    }
+    if site.len() > 0 {
+        if units > 0 {
+            let dot = s.push(" · ")
+            s.doc.spans.push(plain(dot, units))
+            units += 3
+        }
+        s.doc.spans.push(plain(site, units))
+    }
+    s.doc.blocks[1] = Block {
+        kind: .Byline, id: Range { from: id + 5, to: id + 11 }, last: 2, spans: Range { from, to: s.doc.spans.len() }
+    }
+}
