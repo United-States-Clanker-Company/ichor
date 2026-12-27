@@ -17,6 +17,12 @@ open .build/Ichor.app
 
 The build signs the bundle ad hoc. Set `ICHOR_SIGN_IDENTITY` to a certificate name to sign with your own identity, which lets macOS remember permissions between builds.
 
+### Share a download
+
+On an Apple silicon Mac, run `tools/build-site.sh`. It builds the app and puts it in `.build/site` with a [download page](site/index.html). Upload that folder to any static host. Its links are relative, so it needs no domain or configuration.
+
+The app is not notarized, so the page tells people how to get past the macOS warning. Remove those steps once you sign with a Developer ID certificate and notarize the app.
+
 Press **⌘L** and type an address, some words to search for, or a file path. Press **⌘K** to find any command, tab, workspace or page you have visited.
 
 ## What it does
@@ -171,6 +177,7 @@ Each package has its own manifest and version. The root workspace resolves local
 | [benchmarks](benchmarks) | Workloads, historical runs and the performance baseline |
 | [tests](tests) | Cross-package integration and visual comparisons |
 | [tools](tools) | Workspace checks and comparison drivers |
+| [site](site) | The page people download the app from |
 | [docs](docs) | Engine design and performance notes |
 
 ## Verification
