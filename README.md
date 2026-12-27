@@ -8,7 +8,7 @@ Ichor is a native macOS browser for people who keep a lot open and want to find 
 
 ## Run the desktop app
 
-Use macOS 14 or later with Swift 6, Xcode command line tools and Blood 0.0.22. From the repository root, run
+Use macOS Golden Gate (27) or later with Swift 6, Xcode command line tools and Blood 0.0.22. From the repository root, run
 
 ```sh
 tools/build-desktop.sh
@@ -16,6 +16,12 @@ open .build/Ichor.app
 ```
 
 The build signs the bundle ad hoc. Set `ICHOR_SIGN_IDENTITY` to a certificate name to sign with your own identity, which lets macOS remember permissions between builds.
+
+### Share a download
+
+On an Apple silicon Mac, run `tools/build-site.sh`. It builds the app and puts it in `.build/site` with a [download page](site/index.html). Upload that folder to any static host. Its links are relative, so it needs no domain or configuration.
+
+The app is not notarized, so the page tells people how to get past the macOS warning. Remove those steps once you sign with a Developer ID certificate and notarize the app.
 
 Press **⌘L** and type an address, some words to search for, or a file path. Press **⌘K** to find any command, tab, workspace or page you have visited.
 
@@ -75,7 +81,7 @@ Data lives in `~/Library/Application Support/Ichor`. [ARCHITECTURE.md](docs/ARCH
 
 - Reader mode hands pages in Chinese, Japanese, Korean, Arabic, Hebrew and other scripts its fonts lack to WebKit, and says so.
 - Find in page does not search inside frames from other sites, and cannot count matches in PDFs.
-- Location permission needs macOS 27. Web notifications and browser extensions are not supported.
+- Web notifications and browser extensions are not supported.
 - Recall understands dates in English only, and works best with words that were on the page.
 - [Performance](docs/PERFORMANCE.md#the-browser) lists the measured results, including the targets missed.
 
@@ -171,6 +177,7 @@ Each package has its own manifest and version. The root workspace resolves local
 | [benchmarks](benchmarks) | Workloads, historical runs and the performance baseline |
 | [tests](tests) | Cross-package integration and visual comparisons |
 | [tools](tools) | Workspace checks and comparison drivers |
+| [site](site) | The page people download the app from |
 | [docs](docs) | Engine design and performance notes |
 
 ## Verification
