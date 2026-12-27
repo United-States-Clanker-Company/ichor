@@ -2,7 +2,7 @@
 
 Ichor is a native macOS browser for people who keep a lot open and want to find it again. WebKit runs websites. **Bloodletter**, an engine written in [Blood](https://github.com/anomalyco/blood), draws articles, offline copies and PDFs in a sandboxed process of its own.
 
-**[Run on macOS](#run-the-desktop-app)** · [What it does](#what-it-does) · [Privacy](#privacy) · [Use the CLI](#run-the-headless-cli) · [Explore Bloodletter](docs/DESIGN.md)
+**[Download for Mac](https://ichor.rip/)** · [Build on macOS](#run-the-desktop-app) · [What it does](#what-it-does) · [Privacy](#privacy) · [Use the CLI](#run-the-headless-cli) · [Explore Bloodletter](docs/DESIGN.md)
 
 ![Ichor’s Etching start page with a moonlit castle, three sample pages and vertical tabs on the left](docs/ichor.webp)
 
@@ -17,13 +17,24 @@ open .build/Ichor.app
 
 The build signs the bundle ad hoc. Set `ICHOR_SIGN_IDENTITY` to a certificate name to sign with your own identity, which lets macOS remember permissions between builds.
 
-### Share a download
+Press **⌘L** and type an address, some words to search for, or a file path. Press **⌘K** to find any command, tab, workspace or page you have visited.
 
-On an Apple silicon Mac, run `tools/build-site.sh`. It builds the app and puts it in `.build/site` with a [download page](site/index.html). Upload that folder to any static host. Its links are relative, so it needs no domain or configuration.
+### Publish the download page
+
+Vercel publishes [ichor.rip](https://ichor.rip/) from `master` and builds previews for other branches. It watches [site](site/), the artwork and fonts the page uses, [the build script](tools/build-site.sh) and [vercel.json](vercel.json). Run `tools/build-site.sh --web` to assemble the same page in `.build/site` with the current download.
+
+To ship a new app, run the following on an Apple silicon Mac with the Vercel CLI signed in to the team. The first command alone builds a self-contained site for any static host.
+
+```sh
+tools/build-site.sh
+digest=$(cut -d ' ' -f 1 .build/site/Ichor.zip.sha256)
+vercel env run --project ichor --scope united-states-clanker-company --environment development -- \
+    env -u VERCEL_OIDC_TOKEN vercel blob put .build/site/Ichor.zip --access public --pathname "$digest/Ichor.zip"
+```
+
+After the upload succeeds, copy `.build/site/Ichor.zip.sha256` to `site/Ichor.zip.sha256` and commit it. Web builds fetch the archive from Vercel Blob and verify its checksum before publishing. Keep older archives so earlier commits can still build.
 
 The app is not notarized, so the page tells people how to get past the macOS warning. Remove those steps once you sign with a Developer ID certificate and notarize the app.
-
-Press **⌘L** and type an address, some words to search for, or a file path. Press **⌘K** to find any command, tab, workspace or page you have visited.
 
 ## What it does
 
