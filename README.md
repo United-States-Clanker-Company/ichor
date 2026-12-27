@@ -8,7 +8,7 @@ Ichor is a native macOS browser for people who keep a lot open and want to find 
 
 ## Run the desktop app
 
-Use macOS 14 or later with Swift 6, Xcode command line tools and Blood 0.0.22. From the repository root, run
+Use macOS Golden Gate (27) or later with Swift 6, Xcode command line tools and Blood 0.0.22. From the repository root, run
 
 ```sh
 tools/build-desktop.sh
@@ -81,7 +81,7 @@ Data lives in `~/Library/Application Support/Ichor`. [ARCHITECTURE.md](docs/ARCH
 
 - Reader mode hands pages in Chinese, Japanese, Korean, Arabic, Hebrew and other scripts its fonts lack to WebKit, and says so.
 - Find in page does not search inside frames from other sites, and cannot count matches in PDFs.
-- Location permission needs macOS 27. Web notifications and browser extensions are not supported.
+- Web notifications and browser extensions are not supported.
 - Recall understands dates in English only, and works best with words that were on the page.
 - [Performance](docs/PERFORMANCE.md#the-browser) lists the measured results, including the targets missed.
 
