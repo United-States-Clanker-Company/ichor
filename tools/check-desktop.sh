@@ -1,5 +1,6 @@
 #!/bin/sh
 # Build the signed app and test it. Everything runs on loopback. No test takes the keyboard.
+# With a folder argument, also save pictures of the app there.
 set -eu
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -17,6 +18,19 @@ for page in "$app"/Resources/Examples/*.html; do
 done
 echo "Bundled sample pages rendered"
 
-tests/intelligence/run.sh
-python3 -B tests/integration/test_reader.py "$app/MacOS/BloodletterReader"
-tests/recall/run.sh --offline || [ $? -eq 3 ]
+# Independent suites share the machine. Each writes its own log.
+start() { name=$1; shift; ("$@" > "$work/$name.log" 2>&1; echo $? > "$work/$name.status") & }
+start unit tests/unit/run.sh
+start intelligence tests/intelligence/run.sh
+start reader python3 -B tests/integration/test_reader.py "$app/MacOS/BloodletterReader"
+if [ $# -gt 0 ]; then start ui python3 -B tests/ui/test_app.py --shots "$1"; else start ui python3 -B tests/ui/test_app.py; fi
+wait
+failed=0
+for name in unit intelligence reader ui; do
+    status=$(cat "$work/$name.status")
+    echo "== $name: exit $status"
+    if [ "$status" -eq 0 ]; then tail -12 "$work/$name.log"; else cat "$work/$name.log"; failed=1; fi
+done
+# Timing needs the machine to itself. Search quality needs a corpus fetched by tests/recall/run.sh.
+tests/recall/run.sh --offline || [ $? -eq 3 ] || failed=1
+exit $failed
