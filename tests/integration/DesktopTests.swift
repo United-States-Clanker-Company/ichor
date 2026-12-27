@@ -3,7 +3,12 @@ import AppKit
 @main
 struct DesktopTests {
     @MainActor static func checkArtwork(in app: Bundle) {
-        for name in ["Mark", "Wordmark", "Pass", "field", "solar", "orbit", "ChatGPT"] {
+        guard let path = app.object(forInfoDictionaryKey: "ATSApplicationFontsPath") as? String,
+              let url = app.resourceURL?.appending(path: path),
+              let provider = CGDataProvider(url: url as CFURL),
+              CGFont(provider)?.postScriptName as String? == "GrenzeGotisch-Regular"
+        else { fatalError("Missing or incorrect Grenze Gotisch font in app bundle") }
+        for name in ["Mark", "Pass", "field", "solar", "orbit", "ChatGPT"] {
             guard let image = app.image(forResource: name),
                   image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil
             else { fatalError("Cannot load bundled artwork \(name)") }

@@ -15,13 +15,17 @@ struct StartPage: View {
                         Artwork(name: "Mark").scaledToFit()
                             .frame(height: condensed ? 51 : 80)
                             .shadow(color: .red.opacity(0.24), radius: 14)
-                        Artwork(name: "Wordmark").scaledToFit()
+                            .accessibilityHidden(true)
+                        Text("Ichor")
+                            .font(.custom("GrenzeGotisch-Regular", fixedSize: condensed ? 68 : 106))
+                            .fixedSize()
+                            .foregroundStyle(LinearGradient(colors: [.white, Color(hex: 0xDDDAD5), Color(hex: 0x989899)],
+                                                           startPoint: .top, endPoint: .bottom))
+                            .offset(y: condensed ? -7 : -11)
+                            .accessibilityAddTraits(.isHeader)
                     }
                     .frame(height: condensed ? 72 : 112)
                     .shadow(color: .black, radius: 10)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Ichor")
-                    .accessibilityAddTraits(.isHeader)
 
                     openFile(showShortcut: area.size.width >= 400)
                         .padding(.top, condensed ? 18 : 27)
