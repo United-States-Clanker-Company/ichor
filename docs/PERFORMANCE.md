@@ -1,6 +1,70 @@
-# Bloodletter performance
+# Performance
 
-## Regression checks
+[The browser](#the-browser) covers Ichor as a whole. The rest covers Bloodletter.
+
+## The browser
+
+Measured on 27 December 2026 on an Apple M5 with 10 cores and 24 GB, macOS 27.3, against revision 1781d32. Both sides are release builds that differ from the shipped source only by a [trial](../tools/BrowserTrial.swift) compiled in. Trials alternate, and each waits until at least 55% of the CPU is idle, or gives up waiting after about a minute. Pages come from a loopback server that forbids caching.
+
+### Targets
+
+| Target | Result | Met |
+|---|---:|---|
+| Warm tab switch under 16 ms | 10.5 ms, p95 17.4 (120 switches, 3 trials) | Median only |
+| Archived tab preview under 50 ms | 41.0 ms, p95 46.0, worst 48.5 (50 tabs, 5 trials) | Yes |
+| Launch under 300 ms | 254 ms, worst 277 (5 trials) | Yes, with a warm disk cache |
+| 1,000 archived tabs under 100 MiB more | 9 MiB more, 68.8 against 59.7 (5 trials) | Yes |
+| Interface response under 8 ms | Palette key press 4.2 ms, collapsing tabs 7.1 ms | Median only |
+| | Opening the palette 10.1 ms, closing a pane 10.1 ms, new tab 15 to 21 ms, splitting 18 ms | No |
+
+- **The preview is a picture, not the page.** The page itself answers a click after 91.6 ms, p95 100.8, from the loopback server. A real site adds its own network time.
+- **Launch** was timed from process start to the first committed frame, after earlier launches had filled the disk cache. A launch after a restart was not measured.
+- **Response** is the time until Core Animation commits the finished change on the main thread. The display adds up to one refresh. Actions that miss 8 ms build new views in SwiftUI, and a sampled profile of tab switches spent most of its time in SwiftUI’s graph update, not in WebKit.
+
+### Against the previous version
+
+| Measure | Before | After | |
+|---|---:|---:|---|
+| 100 tabs, 75 s after opening, MiB | 2,248 (2,234–2,275) | 431 (405–457) | 81% less |
+| Their CPU while idle, % of one core | 7.0 (6.3–7.7) | 1.0 (1.0–1.6) | 86% less |
+| Their power while idle, mW | 7.5 (7.3–9.0) | 1.3 (0.8–1.5) | 83% less |
+| 10 tabs, idle, MiB | 248 (247–263) | 303 (291–308) | **22% more** |
+| 1 tab, MiB | 159 (159–174) | 186 (185–186) | **17% more** |
+| After closing all tabs, MiB | 84 (83–90) | 94 (93–95) | **12% more** |
+| New tab, ms | 30.3 (p95 54.9) | 18.7 (p95 26.8) | 38% faster |
+| Warm switch, ms | 11.8 (p95 15.7) | 10.5 (p95 17.4) | No clear difference |
+| Repeat navigation, ms | 63.4 (p95 68.2) | 68.4 (p95 77.7) | **5 ms slower** |
+| First navigation, ms | 227 (144–246) | 217 (157–293) | No clear difference |
+| Launch, ms | 261 (238–386) | 254 (247–277) | No clear difference |
+| Scrolling, ms between frames | 17 (p95 18) | 17 (p95 18) | Same, worst gap 46 against 21 |
+
+- **The saving comes from resting.** The policy keeps at most 12 hidden tabs live, so 100 tabs settle at 16 processes instead of 103. In the first seconds after opening 100 tabs, before the policy acts, Ichor uses about 7% more memory than before.
+- **The cost of remembering.** A variant without page capture used about 60 MiB less with ten tabs. That is what reading each page for recall costs until its tab rests. Turning off **Remember pages I read** avoids it.
+- **Navigation** gained three hooks: response policy, for downloads, and history and session saving. The 5 ms was not divided among them.
+- Memory is `phys_footprint` summed over Ichor and every WebKit helper in its process group. Power is the energy macOS attributes to those processes over about six seconds. Neither covers the display or window server.
+- The table mixes two runs. The 100-tab, ten-tab, one-tab, new tab and switch rows use three trials of the final code. The others use five trials taken before the last three changes, which touched tab rows, the start page picture and the capture script.
+
+### Against other browsers
+
+The same ten loopback pages, three trials each, in throwaway profiles.
+
+| Browser | 1 tab, MiB | 10 tabs, idle, MiB | Idle CPU |
+|---|---:|---:|---:|
+| Ichor | 186 | 303 | 4.3% |
+| Brave | 223 | 554 | 7.7% |
+| Chrome | 335 | 645 | 3.9% |
+
+Chrome and Brave were driven through their debugging port, so launch and switching were not compared. Safari was left out because it has no throwaway profile and would have mixed with real browsing. Arc is not installed.
+
+### Not measured
+
+Real websites, a cold disk, battery drain, hour-long sessions, and Instruments traces. 1,000 live tabs were not attempted, because the previous version would need more memory than this Mac has.
+
+Run it with `python3 tools/compare-browser.py 1781d32 > .perf/browser.jsonl`. Add `--only settled` for one suite.
+
+## Bloodletter
+
+### Regression checks
 
 Run `tools/check.sh` from the repository root. It runs the allocation test for the headless writer, tests the benchmark command, then compares release builds. The full report goes to `.perf/benchmark.json`. Run on an otherwise quiet machine when possible.
 
