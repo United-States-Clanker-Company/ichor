@@ -1,4 +1,32 @@
-# Flint 0.2 performance
+# Bloodletter performance
+
+## Regression checks
+
+Run `tools/check.sh` from the repository root. It runs the allocation test for the headless writer, tests the benchmark command, then compares release builds. The full report goes to `.perf/benchmark.json`. Run on an otherwise quiet machine when possible.
+
+To repeat only the release comparison, use
+
+```sh
+python3 tools/compare.py --check > report.json
+```
+
+The [runner](../tools/compare.py) rebuilds the [Flint 0.1.0 baseline](../benchmarks/baselines/Flint-0.1.0.zip) and the working tree with the same Blood compiler and optimization flags. It discards a warmup pair, then alternates seven pairs. Each trial applies 6,000 edits per workload to a warm 360 × 600 surface containing 1,024 paragraphs. Each of the following medians must be at most **1% of its corresponding baseline median**. A faster result on one metric cannot offset a regression on another.
+
+| JSON metric | Work measured |
+|---|---|
+| `letter_ns` | Nanoseconds per edit alternating “A train” and “B train” |
+| `letter_new_bytes` | New heap bytes per edit for the same letter change |
+| `reflow_new_bytes` | New heap bytes per edit alternating a short paragraph and a wrapping one |
+
+The check verifies the archive digest, edit count and [recorded pixel checksums](../benchmarks/results.json). It compares the two rendered states, a running pixel sample from every edit, the final frame checksum and the full CLI image across both builds. Historical timings never determine a pass. The JSON includes raw trials, ranges, medians, ratios, compiler version, logical CPU count and system load.
+
+The command exits **0** when all three budgets hold, **1** for a measured regression listed in `failures`, and **2** when the run is invalid. A failed build, incorrect pixels or a nonpositive timer or allocation counter invalidates the comparison. Without `--check`, the runner reports measurements without enforcing thresholds.
+
+The [band writer test](../apps/headless/stream.blood) separately caps new heap bytes during a 960 × 600 export at 17,280 bytes, 1% of the full RGB buffer. It writes to the null device so the destination does not retain the output. To run it alone, use `blood test --release -k '960x600 band writer'`.
+
+Allocation counts exclude memory already held by the live surface. Peak RSS, reflow time and CLI latency are diagnostics. The one-shot CLI uses a streaming writer and the desktop app launches a helper for each render. Neither path performs the warm edits measured here.
+
+## Historical Flint 0.2 comparison
 
 **The 100× goal holds for single-character edit time and new allocations per edit. It does not hold for general rendering or peak process memory.** The original reflow workload improved 5.19×. A complete single-file export took about the same wall time and used 49% less peak memory.
 

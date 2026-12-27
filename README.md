@@ -127,6 +127,8 @@ On macOS, run `tools/check-desktop.sh` to build and verify the signed bundle, re
 
 Run `tools/check.sh` with Blood, Python 3 and unzip on your PATH. It checks and tests the workspace, builds the CLI and tests Bloodletter in isolation. It also compares pixels, diagnostics, a three-frame stream and both preview bodies against the [pre-migration CLI](tests/visual/baselines/Flint-0.3.0.zip). The plugin integration test uses loopback only.
 
+The same command enforces the [performance budgets](docs/PERFORMANCE.md#regression-checks) and writes `.perf/benchmark.json`. To run just the release comparison, use `python3 tools/compare.py --check > report.json`. The 100× targets cover time per single-letter edit and new heap bytes per edit for both retained workloads. Peak process memory and full export time are reported separately.
+
 For additional coverage, run the following from the repository root.
 
 ```sh

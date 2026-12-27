@@ -2,6 +2,7 @@
 # Run from any directory with Blood 0.0.22, Python 3 and unzip on PATH.
 set -eu
 cd "$(dirname "$0")/.."
+export PATH="$PATH:$HOME/.blood/bin"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -31,3 +32,8 @@ for suffix in ppm chatgpt claude; do
 done
 echo "Frame stream and both offline previews matched"
 python3 tests/integration/test_plugins.py .
+
+python3 -B -m unittest discover -s tests/integration -p 'test_benchmarks.py'
+mkdir -p .perf
+echo "Checking retained edits against Flint 0.1.0 (report in .perf/benchmark.json)"
+python3 -B tools/compare.py --check > .perf/benchmark.json

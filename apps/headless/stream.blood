@@ -69,3 +69,17 @@ test "streamed PPM includes the final partial band and pixels spanning boundarie
         assert std.sys.Fs.read("frame.ppm")? == bloodletter.rasterize(cmds, 960, 11)
     }
 }
+
+test "960x600 band writer allocates at most one percent of a full RGB frame" {
+    let cmds: Vec<bloodletter.Paint> = [
+        bloodletter.Paint { x: 20, y: 8, w: 96, h: 16, color: 0x132b29, text: "A train", scale: 2 },
+    ]
+    provide { std.sys.SystemFs } {
+        let fd = std.sys.Fs.open(std.os.NULL_DEVICE, .WriteOnly)?
+        defer { std.sys.Fs.close_quiet(move fd) }
+        let before = std.perf.heap_bytes()
+        write_bands(fd, cmds, 960, 600)?
+        let allocated = std.perf.heap_bytes() - before
+        assert allocated <= 960 * 600 * 3 / 100
+    }
+}

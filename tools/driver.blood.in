@@ -8,7 +8,11 @@ fn checksum(frame: [u8]) -> u64 {
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { bloodletter.Invalid } {
     let args = std.os.args()
+    if args.len() != 2 || (args[0] != "reflow" && args[0] != "letter") {
+        fail bloodletter.Invalid { reason: "expected reflow|letter EDITS" }
+    }
     let count = std.num.parse_u64(args[1]) ?? 0
+    if count == 0 { fail bloodletter.Invalid { reason: "expected a positive edit count" } }
     let one = if args[0] == "reflow" { "Short" } else { "A train" }
     let two = if args[0] == "reflow" { "A replacement paragraph that must break onto another line." } else { "B train" }
     let html = ""
