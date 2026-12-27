@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Check the mechanical parts of Ichor's commit message rule."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def check(message):
+    subject, _, rest = message.partition("\n")
+    if not re.fullmatch(r"[\w./-]+(?:, [\w./-]+)*: [a-z].*", subject) or subject.endswith("."):
+        return "use 'package: describe the change' without a final period"
+    if not rest.startswith("\n") or not rest.strip():
+        return "separate the subject and an explanatory body with a blank line"
+    if re.search(r"(?im)^(signed-off-by|co-authored-by|assisted-by):", rest):
+        return "omit sign-off, co-author and assistance trailers"
+    if re.search(r"`|\*\*|\[.+?\]\(.+?\)", message):
+        return "use plain text instead of Markdown"
+    references = re.findall(
+        r"(?im)^(?:close[sd]?|resolve[sd]?|fix(?:es|ed)?|for|updates?) +\S*#\d+.*$", rest
+    )
+    if references:
+        body, _, tail = rest.strip().rpartition("\n\n")
+        if not body or references != tail.splitlines():
+            return "put issue references in a separate final paragraph after the body"
+        for line in references:
+            if not re.fullmatch(r"(Fixes|For|Updates) (?:[\w.-]+/[\w.-]+)?#\d+\.?", line):
+                return "use Fixes #123 for resolved issues or For #123 for related work"
+
+
+def messages(source):
+    if source == "--history":
+        log = subprocess.check_output(["git", "log", "-z", "--format=%h%x00%B", "HEAD"])
+        records = log.decode("utf-8").split("\0")
+        yield from zip(records[::2], records[1::2])
+    else:
+        with Path(source).open("rb") as message:
+            text = subprocess.check_output(["git", "stripspace", "--strip-comments"], stdin=message)
+        yield "commit", text.decode("utf-8")
+
+
+failed = False
+for label, message in messages(sys.argv[1]):
+    error = check(message)
+    if error:
+        print(f"{label}: {error} (see AGENTS.md)", file=sys.stderr)
+        failed = True
+sys.exit(int(failed))

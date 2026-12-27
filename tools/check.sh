@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="$PATH:$HOME/.blood/bin"
+if [ -e .git ]; then .githooks/commit-msg --history; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
