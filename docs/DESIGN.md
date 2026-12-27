@@ -32,15 +32,11 @@ The broker owns the mapping from a frame to its live document and permitted proc
 
 ### Current macOS host
 
-The [SwiftUI window](../apps/desktop/macOS/Ichor.swift) owns tabs and navigation. Each [tab](../apps/desktop/macOS/Browser.swift) keeps a history cursor. For local files it keeps a snapshot and creates a fresh revision on navigation and reload. Width changes rerender the snapshot. A cancelled render or a result from a previous revision cannot replace the current frame.
+[ARCHITECTURE.md](ARCHITECTURE.md) describes the browser around the engine. Two helpers use Bloodletter there.
 
-HTTP and HTTPS addresses open in a [WebKit view](../apps/desktop/macOS/WebPage.swift) in the active tab. WebKit handles links, redirects and in-page history. When the tab leaves that view, Ichor saves the URLs in its history and releases the view. Web tabs share a nonpersistent data store separate from the sidebar. Remote content never enters Bloodletter or the page question plugins.
+The [reader](../apps/reader) draws documents extracted from pages, under a sandbox. [Section 9](#9-the-document-engine) covers it.
 
-The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a bounded document on stdin to the [Blood helper](../apps/desktop/main.blood). The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This process boundary provides no OS sandbox. Open only trusted files.
-
-For page questions the same helper takes the displayed snapshot and width. Preview and send are separate actions. Only send receives the selected provider's API key. The page's file path stays in the host.
-
-The window owns one [ChatGPT session](../apps/desktop/macOS/ChatGPT.swift). It creates a WebKit view the first time the user opens the sidebar. The view stays alive across tab changes and while hidden. It receives no local page data or plugin credentials. Top-level navigation stays on ChatGPT and sign-in hosts. Clicking other web links opens them in the default browser. The bundled [ChatGPT icon](../apps/desktop/macOS/Artwork/ChatGPT.png) is the [site favicon](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png).
+The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a local file of at most 64 KiB on stdin to the [Blood helper](../apps/desktop/main.blood), with an empty environment. The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This helper has no OS sandbox. A width change rerenders the loaded snapshot. A cancelled render or a result for a previous revision cannot replace the current frame.
 
 ### Proposed host contract
 

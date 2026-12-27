@@ -1,10 +1,10 @@
 # Ichor
 
-Ichor is a native macOS browser. It opens websites with WebKit and renders trusted local HTML files offline with **Bloodletter**, its engine written in [Blood](https://github.com/anomalyco/blood).
+Ichor is a native macOS browser for people who keep a lot open and want to find it again. WebKit runs websites. **Bloodletter**, an engine written in [Blood](https://github.com/anomalyco/blood), draws articles, offline copies and PDFs in a sandboxed process of its own.
 
-**[Run on macOS](#run-the-desktop-app)** · [Use the CLI](#run-the-headless-cli) · [Explore Bloodletter](docs/DESIGN.md)
+**[Run on macOS](#run-the-desktop-app)** · [What it does](#what-it-does) · [Privacy](#privacy) · [Use the CLI](#run-the-headless-cli) · [Explore Bloodletter](docs/DESIGN.md)
 
-![Ichor’s Etching start page with a moonlit castle, three sample pages and the ChatGPT sidebar open on the right](docs/ichor.webp)
+![Ichor’s Etching start page with a moonlit castle, three sample pages and vertical tabs on the left](docs/ichor.webp)
 
 ## Run the desktop app
 
@@ -15,35 +15,69 @@ tools/build-desktop.sh
 open .build/Ichor.app
 ```
 
-The build signs a local app bundle with Bloodletter and three sample pages. Open **Blue Orbit** from the Etching start page to try scrolling and zooming, or drop a trusted HTML file onto the window. Press **⇧⌘G** to open the [ChatGPT sidebar](#chatgpt-sidebar) beside the page.
+The build signs the bundle ad hoc. Set `ICHOR_SIGN_IDENTITY` to a certificate name to sign with your own identity, which lets macOS remember permissions between builds.
 
-Press **⌘L**, type `www.chat.com` and press Return. Bare domains use HTTPS. You can also paste a full `https://` or `http://` address. Web tabs share a temporary browsing session that ends when you quit Ichor. The ChatGPT sidebar has a separate session.
+Press **⌘L** and type an address, some words to search for, or a file path. Press **⌘K** to find any command, tab, workspace or page you have visited.
 
-For local files, enter an absolute path, a path beginning with `~/` or a local `file:` URL. Bloodletter supports a [small subset of HTML and CSS](#fixture-language). Local pages can contain up to 64 KiB of source and render up to 8,192 pixels tall. PNG export and Ask About Page work only on local pages.
+## What it does
+
+| | |
+|---|---|
+| **Tabs that rest** | Hidden tabs give their memory back after a while and return where you left them. Tabs with unsaved text, media, calls or downloads stay awake. |
+| **Workspaces and profiles** | Each workspace keeps its tabs, groups, panes and scroll positions. Each profile has its own sign-ins, website data and history. |
+| **Recall** | Press ⌘Y and describe what you remember, such as *that article about database indexing I read last Tuesday*. Ichor opens the page at the passage. |
+| **Reader and offline copies** | ⇧⌘R shows an article drawn by Bloodletter. ⇧⌘S keeps a copy that opens without a connection. ⌘E exports the reader as a PDF. |
+| **Ask About Pages** | ⇧⌘K asks, compares, reports on or extracts from pages you tick, with citations checked against the text you sent. |
+| **Automation** | ⇧⌘A runs a short plan you approve, in the visible tab. It asks again before it types or submits. |
+| **Private windows** | ⇧⌘N opens a window that writes nothing about your browsing to disk. |
 
 | Action | Shortcut |
 |---|---|
-| Open file or focus location | ⌘O or ⌘L |
-| New tab or close tab | ⌘T or ⌘W |
-| Back or forward | ⌘[ or ⌘] |
-| Reload the page | ⌘R |
-| Export the full rendered page as PNG | ⌘S |
-| Show or hide ChatGPT | ⇧⌘G |
-| Ask about the page | ⇧⌘K |
+| Command palette | ⌘K |
+| New tab, close tab, reopen closed tab | ⌘T, ⌘W, ⇧⌘T |
+| Tabs 1 to 8, last tab, next and previous | ⌘1 to ⌘8, ⌘9, ⌃⇥ and ⌃⇧⇥ |
+| Pin, group, move up, move down | ⌥⌘P, ⌥⌘G, ⌥⇧⌘↑, ⌥⇧⌘↓ |
+| Split right, split down, close pane | ⌘D, ⇧⌘D, ⌃⌘W |
+| Next or previous pane | ⌃⌘] or ⌃⌘[ |
+| New workspace, next, previous, manage | ⌃⌘N, ⌃⌘→, ⌃⌘←, ⇧⌘E |
+| Find in page, next, previous | ⌘F, ↩, ⇧↩ |
+| History, downloads | ⌘Y, ⌥⌘L |
+| Collapse the tab list | ⌃⌘S |
+| Show ChatGPT | ⇧⌘G |
 
-Use the View menu to zoom. For local files, resizing and zooming reflow the loaded snapshot. Reload to see changes on disk. The PNG contains the full page at its current layout width, up to 4,096 pixels.
+Every command appears in the menus and the palette. Change any shortcut in **Settings ▸ Shortcuts**. Ichor’s own shortcuts win over a page’s.
+
+### Passwords
+
+Ichor stores no passwords. **Page ▸ Open Passwords** opens Apple’s Passwords app, and its fields paste as usual.
+
+macOS does not fill passwords or offer passkeys on web pages in this build. In a test on macOS 27.3, AutoFill was unavailable both in the Edit menu and in a password field’s own menu. Passkeys need [an entitlement that Apple grants to browser developers](https://developer.apple.com/forums/thread/829169). If your team has it, set `ICHOR_SIGN_IDENTITY`, `ICHOR_ENTITLEMENTS` and `ICHOR_PROFILE` when you build. That path is untested.
+
+### Local pages
+
+Bloodletter draws local HTML files that fit its [small fixture language](#fixture-language), up to 64 KiB. If it cannot draw one, choose **Open With WebKit**. PNG export works on pages Bloodletter drew.
 
 ### ChatGPT sidebar
 
-Click the ChatGPT icon next to the sparkles or press **⇧⌘G** on any tab, including the start page. Ichor opens [ChatGPT](https://chatgpt.com/) in a resizable pane on the right. You can sign in there without an API key. Ichor uses its own WebKit session, separate from Chrome.
+The sidebar is an ordinary ChatGPT session in its own WebKit view. It receives nothing from your pages.
 
-Drag the divider to resize the pane. The house and reload buttons in its header control ChatGPT. Closing the pane hides it. Reopen it to resume the same conversation, even after switching tabs. To sign out, use ChatGPT’s account menu.
+## Privacy
 
-The sidebar connects to ChatGPT when you first open the pane. It never attaches your local page automatically. To ask about a page snapshot, use the separate **Ask About Page** command.
+- **History stays on this Mac.** Ichor remembers the address, title and text of pages you read, per profile. It never stores form contents, or the text of pages that ask for a password or card. It drops credentials and secret-looking parameters from addresses.
+- **You control it.** Settings ▸ Memory turns recording off, excludes sites, limits how long history is kept, shows what is stored, and deletes by page, site, time or everything. Deleting also clears the search index, offline copies and closed tabs.
+- **Private windows** use memory only. Files you download from them are kept.
+- **AI requests are yours to send.** Before anything leaves, Ichor shows the provider, model, pages, passages and the exact bytes. What you review is what is sent. API keys live in the macOS Keychain or your environment.
+- **Pages are data.** Text in a page cannot start an action, add a source or grant a permission. See [how that is enforced](docs/INTELLIGENCE.md).
 
-### Ask About Page
+Data lives in `~/Library/Application Support/Ichor`. [ARCHITECTURE.md](docs/ARCHITECTURE.md) lists each file and who writes it.
 
-Use the sparkles button to [ask ChatGPT or Claude about a page](#ask-chatgpt-or-claude-about-a-page). **Preview Request** shows the outgoing JSON locally. **Send** shares the question and rendered text, including text below the fold, with the selected provider. Both actions use the same loaded snapshot. Provider or question changes clear the preview. For live use, launch `.build/Ichor.app/Contents/MacOS/Ichor` from a shell that has the corresponding API key below. API charges may apply.
+## Known limits
+
+- Reader mode hands pages in Chinese, Japanese, Korean, Arabic, Hebrew and other scripts its fonts lack to WebKit, and says so.
+- Find in page does not search inside frames from other sites, and cannot count matches in PDFs.
+- Location permission needs macOS 27. Web notifications and browser extensions are not supported.
+- Recall understands dates in English only, and works best with words that were on the page.
+- [Performance](docs/PERFORMANCE.md#the-browser) lists the measured results, including the targets missed.
 
 ## Run the headless CLI
 
@@ -61,7 +95,7 @@ The CLI runs Bloodletter without opening the desktop app. By default it renders 
 
 ## Ask ChatGPT or Claude about a page
 
-Ichor supplies two native, read-only plugins. They use the [OpenAI Responses API](https://developers.openai.com/api/docs/guides/text) and [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages/create). Ichor cannot install the [ChatGPT Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) or [Claude in Chrome](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome). These plugins have no account-session access, browser control or automation tools.
+This section covers the CLI. The desktop app has [its own research view](docs/INTELLIGENCE.md). Ichor supplies two native, read-only plugins. They use the [OpenAI Responses API](https://developers.openai.com/api/docs/guides/text) and [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages/create). Ichor cannot install the [ChatGPT Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) or [Claude in Chrome](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome). These plugins have no account-session access, browser control or automation tools.
 
 Build once and inspect both outgoing request bodies offline. No credentials are needed for previews.
 
@@ -128,7 +162,8 @@ Each package has its own manifest and version. The root workspace resolves local
 | Directory | Responsibility |
 |---|---|
 | [apps/ichor](apps/ichor) | Browser logic for provider selection, question validation and preview or send |
-| [apps/desktop](apps/desktop) | SwiftUI window, WebKit browsing and Blood helper for local rendering and page questions |
+| [apps/desktop](apps/desktop) | The macOS browser in SwiftUI and WebKit, and the Blood helper for local rendering and provider requests |
+| [apps/reader](apps/reader) | The sandboxed helper that draws documents with Bloodletter |
 | [apps/headless](apps/headless) | CLI entry point, file I/O, streaming PPM export and diagnostics |
 | [engine/bloodletter](engine/bloodletter) | HTML parser, DOM, CSS, layout, paint, viewport text and rasterization |
 | [plugins/chatgpt](plugins/chatgpt) and [plugins/claude](plugins/claude) | Provider endpoints, credentials, request formats and reply parsing |
@@ -140,18 +175,26 @@ Each package has its own manifest and version. The root workspace resolves local
 
 ## Verification
 
-On macOS with Python 3, run `tools/check-desktop.sh` to build and verify the signed bundle, render its examples and test navigation, snapshots, error recovery, sidebar link handling and both offline previews. Web navigation tests use a loopback server and never contact ChatGPT.
+On macOS with Python 3, run `tools/check-desktop.sh` to build and verify the signed bundle and test it. Tests use a loopback website, synthetic keys and mock providers.
 
-For a separate [desktop browsing comparison](tools/compare-web.py), build the app first, then run the following on macOS. Use a baseline with the same Swift source files and bundled resources.
+| Suite | What it proves |
+|---|---|
+| [tests/ui](tests/ui/test_app.py) | Drives a copy of the app through its window with key presses and clicks. Covers restore after kills, damaged data, downloads, profiles, private windows, resting tabs, 400 tabs, recall, reader, research and automation. |
+| [tests/unit](tests/unit/BrowserTests.swift) | Lifecycle, eviction, pane and shortcut rules, address parsing, storage transactions and page capture |
+| [tests/intelligence](tests/intelligence/run.sh) | Reviewed bytes equal sent bytes, hostile pages, citations, extraction and automation limits |
+| [tests/recall](tests/recall/run.sh) | Search quality on labelled pages, dates, deletion checked by scanning the files, and timing at 10,000 pages |
+| [tests/integration/test_reader.py](tests/integration/test_reader.py) | Bloodletter’s reader protocol, golden output, malformed input and its sandbox |
+
+The UI driver simulates focus inside its own copy of the app, so you can keep working. Pass a folder to `tools/check-desktop.sh` to save pictures of each screen.
+
+To compare speed, memory and energy with an earlier revision, build the app, then run
 
 ```sh
 mkdir -p .perf
-python3 tools/compare-web.py f56c571 > .perf/web.jsonl
+python3 tools/compare-browser.py 1781d32 > .perf/browser.jsonl
 ```
 
-The runner opens seven alternating pairs of release builds using the baseline and working tree Swift sources. Each window submits 11 distinct addresses to a loopback site with a 40 ms response delay and caching disabled. The [trial](tools/WebTrial.swift) times address submission through layout and a verified JavaScript button click. `cold_ms` covers the first page in a fresh app. `repeat_ms` is the median for the next ten pages on that site. Each row includes the request wait time in milliseconds.
-
-Sum the process footprints in `idle`, `first` and `last` for the total MiB at the start page, after the first website loads and after the last navigation. Each snapshot follows a 500 ms pause. These measurements include Ichor and its WebKit helpers. They do not measure peak memory, screen presentation time or the public internet.
+The [report](docs/PERFORMANCE.md#the-browser) explains each measurement.
 
 Run `tools/check.sh` with Blood, Python 3 and unzip on your PATH. It checks and tests the workspace, builds the CLI and tests Bloodletter in isolation. It also compares pixels, diagnostics, a three-frame stream and both preview bodies against the [pre-migration CLI](tests/visual/baselines/Flint-0.3.0.zip). The plugin integration test uses loopback only.
 
