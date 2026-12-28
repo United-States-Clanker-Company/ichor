@@ -52,6 +52,16 @@ p a:hover, p a:focus-visible {
 .download:active { filter: brightness(.9); }
 .download:focus-visible { outline: 3px solid #fff; outline-offset: 5px; }
 .download svg { width: 22px; }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; translate: 0 8px; visibility: hidden; } }
+.ready .pass { animation: fade-in .36s ease-out; }
+.ready h1, .ready p, .ready .download {
+  animation: rise .42s cubic-bezier(.2, .75, .3, 1) .18s backwards;
+}
+.ready .download { animation-delay: .34s; }
+@media (prefers-reduced-motion: reduce) {
+  .ready :is(.pass, h1, p, .download) { animation-duration: 0s; animation-delay: 0s; }
+}
 @media (max-width: 520px), (max-height: 440px) {
   body { padding-inline: 20px; font-size: 16px; }
   h1 { font-size: 88px; gap: 5px; }

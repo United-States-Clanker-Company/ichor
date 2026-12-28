@@ -29,5 +29,5 @@ document.addEventListener("DOMContentLoaded", async () => {
     playback(),
   ]);
   clearTimeout(videoTimeout);
-  document.documentElement.classList.remove("loading");
+  document.documentElement.classList.replace("loading", "ready");
 });
