@@ -29,6 +29,7 @@ import WebKit
         shortcuts()
         settings()
         names()
+        etching()
         documents()
         try await library()
         try await capture()
@@ -156,6 +157,21 @@ import WebKit
         for (given, wanted) in cases { expect(Downloads.safeName(given) == wanted, "\(given.debugDescription) became \(Downloads.safeName(given))") }
         let long = Downloads.safeName(String(repeating: "é", count: 400) + ".tar")
         expect(long.utf8.count < 255 && long.hasSuffix(".tar"), "long names keep their ending")
+    }
+
+    static func etching() {
+        let shown = EtchingPlayback.Viewer(visible: true, reduceMotion: false)
+        let hidden = EtchingPlayback.Viewer(visible: false, reduceMotion: false)
+        let reduced = EtchingPlayback.Viewer(visible: true, reduceMotion: true)
+        expect(EtchingPlayback.forViewer(shown, failed: false) == .playing, "visible start page animates")
+        expect(EtchingPlayback.forViewer(hidden, failed: false) == .paused, "hidden start page pauses")
+        expect(EtchingPlayback.forViewer(reduced, failed: false) == .still, "reduced motion keeps the still engraving")
+        expect(EtchingPlayback.forViewer(shown, failed: true) == .still, "playback failure falls back to the still engraving")
+        expect(EtchingPlayback.shared(for: [], failed: false) == .paused, "no start page pauses playback")
+        expect(EtchingPlayback.shared(for: [shown, hidden], failed: false) == .playing, "one visible start page keeps animation running")
+        expect(EtchingPlayback.shared(for: [hidden, hidden], failed: false) == .paused, "all hidden start pages pause playback")
+        expect(EtchingPlayback.shared(for: [reduced], failed: false) == .still, "reduced motion tears down the player")
+        expect(EtchingPlayback.shared(for: [shown], failed: true) == .still, "failure tears down the player")
     }
 
     static func documents() {

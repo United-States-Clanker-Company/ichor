@@ -1,9 +1,11 @@
+import AVFoundation
 import SwiftUI
 
 struct StartPage: View {
     let browser: Browser
     @State private var overEntry = false
     @State private var recent: [HistoryEntry] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { area in
@@ -60,7 +62,7 @@ struct StartPage: View {
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
             }
             .background {
-                Backdrop().scaledToFill()
+                Backdrop(reduceMotion: reduceMotion).scaledToFill()
                     .frame(width: area.size.width, height: area.size.height, alignment: .top)
                     .clipped()
                     .overlay {
@@ -167,9 +169,32 @@ enum Sample: String, CaseIterable {
     }
 }
 
-/// The etching, decoded once off the main thread and scaled by the GPU. The system may drop it when memory is short.
+enum EtchingPlayback: Equatable {
+    case still, paused, playing
+
+    struct Viewer: Equatable {
+        var visible: Bool
+        var reduceMotion: Bool
+    }
+
+    static func forViewer(_ viewer: Viewer, failed: Bool) -> EtchingPlayback {
+        if failed || viewer.reduceMotion { return .still }
+        return viewer.visible ? .playing : .paused
+    }
+
+    static func shared(for viewers: [Viewer], failed: Bool) -> EtchingPlayback {
+        if failed { return .still }
+        if viewers.isEmpty { return .paused }
+        if viewers.contains(where: { $0.visible && !$0.reduceMotion }) { return .playing }
+        if viewers.contains(where: { !$0.reduceMotion }) { return .paused }
+        return .still
+    }
+}
+
+/// The etching, decoded once off the main thread and scaled by the GPU, with its looping animation layered on top.
 @MainActor enum Etching {
     static let url = Bundle.main.url(forResource: "Pass", withExtension: "jpg")
+    static let videoURL = Bundle.main.url(forResource: "Pass", withExtension: "mp4")
     static let size: CGSize = {
         guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -177,18 +202,28 @@ enum Sample: String, CaseIterable {
         return CGSize(width: width, height: height)
     }()
     private static let cache = NSCache<NSString, CGImage>()
+    private static let viewers = NSHashTable<BackdropView>.weakObjects()
+    private static var player: AVQueuePlayer?
+    private static var looper: AVPlayerLooper?
+    private static var playerStatus: NSKeyValueObservation?
+    private static var looperStatus: NSKeyValueObservation?
+    private static var videoFailed = false
 
     static var decoded: CGImage? { cache.object(forKey: "etching") }
+    static var isPlaying: Bool { (player?.rate ?? 0) > 0 }
+    static var hasPlayer: Bool { player != nil }
 
     private static var release: Task<Void, Never>?
 
-    /// Frees the decoded picture, 16 MB, once start pages have been out of sight for a while.
+    /// Frees the decoded picture, 16 MB, and video player once start pages have been out of sight for a while.
     static func scheduleRelease() {
-        guard release == nil, decoded != nil else { return }
+        guard release == nil, activeViewers.isEmpty, decoded != nil || player != nil else { return }
         release = Task {
             defer { release = nil }
             guard (try? await Task.sleep(for: .seconds(20))) != nil else { return }
+            guard activeViewers.isEmpty else { return }
             cache.removeAllObjects()
+            releasePlayer()
         }
     }
 
@@ -203,23 +238,200 @@ enum Sample: String, CaseIterable {
         if let image { cache.setObject(image, forKey: "etching") }
         return image
     }
+
+    private static var activeViewers: [BackdropView] {
+        viewers.allObjects.filter { $0.window != nil }
+    }
+
+    fileprivate static func register(_ view: BackdropView) {
+        release?.cancel()
+        viewers.add(view)
+        syncPlayback()
+    }
+
+    fileprivate static func unregister(_ view: BackdropView) {
+        viewers.remove(view)
+        syncPlayback()
+    }
+
+    fileprivate static func syncPlayback() {
+        let live = activeViewers
+        let unavailable = videoFailed || videoURL == nil
+        let state = EtchingPlayback.shared(for: live.map(\.playbackInput), failed: unavailable)
+        switch state {
+        case .still:
+            releasePlayer()
+        case .paused:
+            player?.pause()
+            if live.isEmpty { scheduleRelease() }
+        case .playing:
+            release?.cancel()
+            ensurePlayer()
+            player?.play()
+        }
+        for view in live {
+            let mode = EtchingPlayback.forViewer(view.playbackInput, failed: unavailable)
+            view.apply(player: mode == .still ? nil : player, mode: mode)
+        }
+    }
+
+    private static func ensurePlayer() {
+        guard player == nil, !videoFailed, let videoURL else { return }
+        let queue = AVQueuePlayer()
+        queue.isMuted = true
+        queue.preventsDisplaySleepDuringVideoPlayback = false
+        let template = AVPlayerItem(url: videoURL)
+        let loop = AVPlayerLooper(player: queue, templateItem: template)
+        player = queue
+        looper = loop
+        playerStatus = queue.observe(\.status, options: [.new]) { player, _ in
+            if player.status == .failed { Task { @MainActor in Self.handleFailure() } }
+        }
+        looperStatus = loop.observe(\.status, options: [.new]) { looper, _ in
+            if looper.status == .failed { Task { @MainActor in Self.handleFailure() } }
+        }
+    }
+
+    private static func handleFailure() {
+        videoFailed = true
+        syncPlayback()
+    }
+
+    private static func releasePlayer() {
+        playerStatus = nil
+        looperStatus = nil
+        player?.pause()
+        looper?.disableLooping()
+        player?.removeAllItems()
+        looper = nil
+        player = nil
+    }
+}
+
+@MainActor private final class BackdropView: NSView {
+    var reduceMotion = false { didSet { if reduceMotion != oldValue { Etching.syncPlayback() } } }
+    private let videoLayer = AVPlayerLayer()
+    private var readyWatch: NSKeyValueObservation?
+    private var windowWatches: [NSObjectProtocol] = []
+    private var appWatches: [NSObjectProtocol] = []
+    private var mode: EtchingPlayback = .still
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.contentsGravity = .resize
+        layer?.backgroundColor = .black
+        videoLayer.videoGravity = .resizeAspectFill
+        videoLayer.opacity = 0
+        layer?.addSublayer(videoLayer)
+        // `load` also cancels a pending release.
+        layer?.contents = Etching.decoded
+        Task { [weak self] in self?.layer?.contents = await Etching.load() }
+        readyWatch = videoLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.updateVisibility() }
+        }
+        let center = NotificationCenter.default
+        for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+            appWatches.append(center.addObserver(forName: name, object: NSApp, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.sync() }
+            })
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    var playbackInput: EtchingPlayback.Viewer {
+        guard let window else { return .init(visible: false, reduceMotion: reduceMotion) }
+        let visible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible) && !NSApp.isHidden
+        return .init(visible: visible, reduceMotion: reduceMotion)
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        let center = NotificationCenter.default
+        for watch in windowWatches { center.removeObserver(watch) }
+        windowWatches.removeAll()
+        if newWindow == nil {
+            videoLayer.player = nil
+            Etching.unregister(self)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            let center = NotificationCenter.default
+            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                         NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification] {
+                windowWatches.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.sync() }
+                })
+            }
+            Etching.register(self)
+        } else {
+            Etching.syncPlayback()
+        }
+    }
+
+    func tearDown() {
+        readyWatch = nil
+        let center = NotificationCenter.default
+        for watch in windowWatches + appWatches { center.removeObserver(watch) }
+        windowWatches.removeAll()
+        appWatches.removeAll()
+        videoLayer.player = nil
+        Etching.unregister(self)
+    }
+
+    func apply(player: AVQueuePlayer?, mode: EtchingPlayback) {
+        self.mode = mode
+        if videoLayer.player !== player { videoLayer.player = player }
+        updateVisibility()
+    }
+
+    private func sync() { Etching.syncPlayback() }
+
+    private func updateVisibility() {
+        let show = mode != .still && videoLayer.player != nil && videoLayer.isReadyForDisplay
+        let target: Float = show ? 1 : 0
+        guard videoLayer.opacity != target else { return }
+        CATransaction.begin()
+        if !show {
+            CATransaction.setDisableActions(true)
+        } else {
+            CATransaction.setAnimationDuration(0.25)
+        }
+        videoLayer.opacity = target
+        CATransaction.commit()
+    }
 }
 
 private struct Backdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.contentsGravity = .resize
-        view.layer?.backgroundColor = .black
-        // `load` also cancels a pending release.
-        view.layer?.contents = Etching.decoded
-        Task { [weak view] in view?.layer?.contents = await Etching.load() }
+    let reduceMotion: Bool
+
+    func makeNSView(context: Context) -> BackdropView {
+        let view = BackdropView()
+        view.reduceMotion = reduceMotion
         return view
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: BackdropView, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions(by: Etching.size)
     }
 
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: BackdropView, context: Context) {
+        view.reduceMotion = reduceMotion
+    }
+
+    static func dismantleNSView(_ view: BackdropView, coordinator: ()) {
+        view.tearDown()
+    }
 }
