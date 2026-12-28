@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 mode=${1:-}
 native=apps/desktop/macOS
 icon=$native/Artwork/Ichor.png
-set -- "$native/Artwork/Etching/Pass.jpg" "$native/Fonts/GrenzeGotisch.ttf" "$native/Fonts/OFL.txt"
+set -- "$native/Artwork/Etching/Pass.jpg" "$native/Artwork/Etching/Pass.mp4" "$native/Fonts/GrenzeGotisch.ttf" "$native/Fonts/OFL.txt"
 
 case "$mode" in
     --unchanged)
