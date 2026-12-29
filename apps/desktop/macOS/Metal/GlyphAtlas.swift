@@ -57,6 +57,7 @@ import simd
         guard let tex = device.makeTexture(descriptor: desc) else {
             fatalError("Failed to allocate Metal glyph atlas")
         }
+        tex.label = "Ichor.GlyphAtlas.R8Unorm"
         self.texture = tex
         // Clear border pixel (0,0) to zero
         let zero: [UInt8] = [0]

@@ -21,11 +21,12 @@ import simd
         self.context = context
     }
 
-    private func ensureBuffer(_ slotBufs: inout [MTLBuffer?], slot: Int, bytes: Int) -> MTLBuffer? {
+    private func ensureBuffer(_ slotBufs: inout [MTLBuffer?], slot: Int, bytes: Int, label: String) -> MTLBuffer? {
         let needed = max(4096, bytes)
         if let existing = slotBufs[slot], existing.length >= needed { return existing }
         let cap = max(needed, (slotBufs[slot]?.length ?? 4096) * 2)
         let buf = context.device.makeBuffer(length: cap, options: .storageModeShared)
+        buf?.label = "\(label)[\(slot)]"
         slotBufs[slot] = buf
         return buf
     }
@@ -119,10 +120,11 @@ import simd
             totalImages += layer.images.count
         }
 
-        let rBuf = ensureBuffer(&rectBufs, slot: s, bytes: totalRects * MemoryLayout<RectInstance>.stride)
-        let gBuf = ensureBuffer(&glyphBufs, slot: s, bytes: totalGlyphs * MemoryLayout<GlyphInstance>.stride)
-        let iBuf = ensureBuffer(&imageBufs, slot: s, bytes: totalImages * MemoryLayout<ImageInstance>.stride)
+        let rBuf = ensureBuffer(&rectBufs, slot: s, bytes: totalRects * MemoryLayout<RectInstance>.stride, label: "Ichor.RectInstances")
+        let gBuf = ensureBuffer(&glyphBufs, slot: s, bytes: totalGlyphs * MemoryLayout<GlyphInstance>.stride, label: "Ichor.GlyphInstances")
+        let iBuf = ensureBuffer(&imageBufs, slot: s, bytes: totalImages * MemoryLayout<ImageInstance>.stride, label: "Ichor.ImageInstances")
         guard let rBuf, let gBuf, let iBuf, let cb = context.queue.makeCommandBuffer() else { return false }
+        cb.label = "Ichor.Frame"
 
         let rPtr = rBuf.contents().bindMemory(to: RectInstance.self, capacity: max(1, totalRects))
         let gPtr = gBuf.contents().bindMemory(to: GlyphInstance.self, capacity: max(1, totalGlyphs))
@@ -155,11 +157,16 @@ import simd
         rpd.colorAttachments[0].clearColor = MTLClearColor(red: Double(clearColor.r), green: Double(clearColor.g), blue: Double(clearColor.b), alpha: Double(clearColor.a))
         rpd.colorAttachments[0].storeAction = .store
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rpd) else { return false }
+        enc.label = "Ichor.CompositePass"
 
         enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(width), height: Double(height), znear: 0, zfar: 1))
         var draws = 0
         enum ActivePSO { case none, rect, glyph, image }
         var activePSO = ActivePSO.none
+        var activeScissor: (Int, Int, Int, Int)?
+        var activeTexID: ObjectIdentifier?
+        var activeSamplerID: ObjectIdentifier?
+        var activeOffset: SIMD2<Float>?
 
         for (li, layer) in layers.enumerated() where !layer.commands.isEmpty {
             let sc = layer.scale
@@ -168,11 +175,18 @@ import simd
             let ex = max(sx, min(width, Int((layer.clipRect.maxX * sc).rounded(.up))))
             let ey = max(sy, min(height, Int((layer.clipRect.maxY * sc).rounded(.up))))
             guard ex > sx, ey > sy else { continue }
-            enc.setScissorRect(MTLScissorRect(x: sx, y: sy, width: ex - sx, height: ey - sy))
+            let scTuple = (sx, sy, ex - sx, ey - sy)
+            if activeScissor == nil || activeScissor! != scTuple {
+                enc.setScissorRect(MTLScissorRect(x: sx, y: sy, width: ex - sx, height: ey - sy))
+                activeScissor = scTuple
+            }
 
-            var vp = ViewportUniform(size: SIMD2(Float(width), Float(height)),
-                                     offset: SIMD2(Float(layer.scrollOffset.x), Float(layer.scrollOffset.y)))
-            enc.setVertexBytes(&vp, length: MemoryLayout<ViewportUniform>.stride, index: 1)
+            let off = SIMD2(Float(layer.scrollOffset.x), Float(layer.scrollOffset.y))
+            if activeOffset != off {
+                var vp = ViewportUniform(size: SIMD2(Float(width), Float(height)), offset: off)
+                enc.setVertexBytes(&vp, length: MemoryLayout<ViewportUniform>.stride, index: 1)
+                activeOffset = off
+            }
 
             for cmd in layer.commands {
                 switch cmd {
@@ -191,10 +205,19 @@ import simd
                     guard !range.isEmpty else { continue }
                     if activePSO != .glyph {
                         enc.setRenderPipelineState(context.glyphPSO)
-                        enc.setFragmentTexture(context.atlas.texture, index: 0)
                         activePSO = .glyph
                     }
-                    enc.setFragmentSamplerState(linear ? context.linearSampler : context.nearestSampler, index: 0)
+                    let atlasID = ObjectIdentifier(context.atlas.texture)
+                    if activeTexID != atlasID {
+                        enc.setFragmentTexture(context.atlas.texture, index: 0)
+                        activeTexID = atlasID
+                    }
+                    let samp = linear ? context.linearSampler : context.nearestSampler
+                    let sampID = ObjectIdentifier(samp)
+                    if activeSamplerID != sampID {
+                        enc.setFragmentSamplerState(samp, index: 0)
+                        activeSamplerID = sampID
+                    }
                     let byteOff = (gBase[li] + range.lowerBound) * MemoryLayout<GlyphInstance>.stride
                     enc.setVertexBuffer(gBuf, offset: byteOff, index: 0)
                     enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: range.count)
@@ -203,10 +226,18 @@ import simd
                 case .image(let idx, let tex):
                     if activePSO != .image {
                         enc.setRenderPipelineState(context.imagePSO)
-                        enc.setFragmentSamplerState(context.linearSampler, index: 0)
                         activePSO = .image
                     }
-                    enc.setFragmentTexture(tex, index: 0)
+                    let sampID = ObjectIdentifier(context.linearSampler)
+                    if activeSamplerID != sampID {
+                        enc.setFragmentSamplerState(context.linearSampler, index: 0)
+                        activeSamplerID = sampID
+                    }
+                    let tid = ObjectIdentifier(tex)
+                    if activeTexID != tid {
+                        enc.setFragmentTexture(tex, index: 0)
+                        activeTexID = tid
+                    }
                     let byteOff = (iBase[li] + idx) * MemoryLayout<ImageInstance>.stride
                     enc.setVertexBuffer(iBuf, offset: byteOff, index: 0)
                     enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1)

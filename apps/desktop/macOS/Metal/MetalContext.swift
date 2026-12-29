@@ -48,8 +48,9 @@ import simd
             archiveURL = cacheDir.appendingPathComponent("shaders-v1.metallib")
         }
 
+        let shaderValidation = ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != nil
         var binaryArchive: MTLBinaryArchive?
-        if let url = archiveURL, FileManager.default.fileExists(atPath: url.path) {
+        if !shaderValidation, let url = archiveURL, FileManager.default.fileExists(atPath: url.path) {
             let desc = MTLBinaryArchiveDescriptor()
             desc.url = url
             binaryArchive = try? device.makeBinaryArchive(descriptor: desc)
@@ -62,8 +63,9 @@ import simd
             fatalError("Failed to compile Ichor Metal shaders: \(error)")
         }
 
-        func makePSO(_ vs: String, _ fs: String) -> MTLRenderPipelineState {
+        func makePSO(_ label: String, _ vs: String, _ fs: String) -> MTLRenderPipelineState {
             let desc = MTLRenderPipelineDescriptor()
+            desc.label = label
             desc.vertexFunction = library.makeFunction(name: vs)
             desc.fragmentFunction = library.makeFunction(name: fs)
             desc.colorAttachments[0].pixelFormat = .bgra8Unorm
@@ -80,11 +82,11 @@ import simd
             }
         }
 
-        self.rectPSO = makePSO("ichor_rect_vs", "ichor_rect_fs")
-        self.glyphPSO = makePSO("ichor_glyph_vs", "ichor_glyph_fs")
-        self.imagePSO = makePSO("ichor_image_vs", "ichor_image_fs")
+        self.rectPSO = makePSO("Ichor.RectPSO", "ichor_rect_vs", "ichor_rect_fs")
+        self.glyphPSO = makePSO("Ichor.GlyphPSO", "ichor_glyph_vs", "ichor_glyph_fs")
+        self.imagePSO = makePSO("Ichor.ImagePSO", "ichor_image_vs", "ichor_image_fs")
 
-        if binaryArchive == nil, let url = archiveURL {
+        if !shaderValidation, binaryArchive == nil, let url = archiveURL {
             Task.detached(priority: .utility) { [device, library] in
                 guard let arch = try? device.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor()) else { return }
                 for (vs, fs) in [("ichor_rect_vs", "ichor_rect_fs"), ("ichor_glyph_vs", "ichor_glyph_fs"), ("ichor_image_vs", "ichor_image_fs")] {
