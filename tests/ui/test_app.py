@@ -444,6 +444,8 @@ def test_automation(c):
 def test_research(c):
     """Reads a page and its table locally, and shows exactly what a request would send."""
     a = c.launch()
+    menu = a("menu Intelligence")
+    assert "Ask About Pages" in menu and "Show ChatGPT" not in menu, menu
     c.go(a, "/article", "How storage engines find rows - Example Press")
     c.go(a, "/three", "Three", new=True)
     a("key cmd+shift+k"); a("wait 400"); c.shot(a, "research")

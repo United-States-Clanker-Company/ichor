@@ -10,7 +10,6 @@ trap 'rm -rf "$work"' EXIT
 bundle="$work/Ichor.app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources/Examples"
 cp "$native/Info.plist" "$bundle/Info.plist"
-cp "$native/Artwork/ChatGPT.png" "$bundle/Resources/"
 cp "$native"/Artwork/Etching/* "$bundle/Resources/"
 cp -R "$native/Fonts" "$bundle/Resources/"
 cp examples/*.html "$bundle/Resources/Examples/"

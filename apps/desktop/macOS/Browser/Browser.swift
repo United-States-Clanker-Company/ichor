@@ -22,7 +22,6 @@ import WebKit
     var panel: Panel?
     var message: String?
     var showsAutomation = false
-    let chatGPT = ChatGPTSession()
     let activity: ActivityHistory
     @ObservationIgnored let helper = ProviderHelper(executable: Bundle.main.bundleURL.appending(path: "Contents/MacOS/Bloodletter"))
     /// A short confirmation that fades by itself.
@@ -112,7 +111,6 @@ import WebKit
     }
 
     private func finishSetup() {
-        chatGPT.store = workspace.context.store
         for context in contexts.values { context.host = self }
         downloads.settings = { [weak self] in self?.settings ?? Settings() }
         refreshVisibility()
@@ -325,7 +323,6 @@ import WebKit
         // Research defaults to the profile it was opened in.
         if next.context !== workspace.context { madeResearch?.cancel(); madeResearch = nil }
         workspace = next
-        chatGPT.store = next.context.store
         refreshVisibility()
     }
 

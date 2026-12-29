@@ -182,8 +182,6 @@ import AppKit
         Command("ai.automation", .intelligence, { $0.showsAutomation ? "Hide Automation" : "Show Automation" }, keywords: "ai workflow fill click activity", Shortcut("a", [.command, .shift])) {
             $0.showsAutomation.toggle()
         },
-        Command("chatgpt.toggle", .intelligence, { $0.chatGPT.isPresented ? "Hide ChatGPT" : "Show ChatGPT" }, keywords: "ai sidebar", Shortcut("g", [.command, .shift]),
-                enabled: { !$0.isPrivate }) { $0.chatGPT.isPresented.toggle() },
     ]
 
     private static let app: [Command] = [

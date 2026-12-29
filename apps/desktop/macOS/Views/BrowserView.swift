@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 struct BrowserView: View {
     @Bindable var browser: Browser
@@ -9,7 +8,6 @@ struct BrowserView: View {
     private var sidebarWidth: CGFloat { browser.settings.sidebarCollapsed ? 54 : browser.settings.sidebarWidth }
 
     var body: some View {
-        @Bindable var chatGPT = browser.chatGPT
         HStack(spacing: 0) {
             Sidebar(browser: browser).frame(width: sidebarWidth).ignoresSafeArea(.container, edges: .top)
             divider
@@ -23,10 +21,6 @@ struct BrowserView: View {
                 Rectangle().fill(Color.ink).frame(width: 1)
                 AutomationView(session: browser.automation).frame(width: 430).transition(.identity)
             }
-        }
-        .inspector(isPresented: $chatGPT.isPresented) {
-            ChatGPTSidebar(session: chatGPT)
-                .inspectorColumnWidth(min: 340, ideal: 380, max: 640)
         }
         .background(Color.chrome)
         .overlay { panels }
@@ -153,16 +147,6 @@ private struct Toolbar: View {
             }
             CommandTool(id: "page.reader", icon: tab.reader == nil ? "text.book.closed" : "text.book.closed.fill", browser: browser)
             CommandTool(id: "ai.research", icon: "sparkles", browser: browser)
-            if !browser.isPrivate {
-                Button { Commands.run("chatgpt.toggle", in: browser) } label: {
-                    ChatGPTMark()
-                        .frame(width: 30, height: 30)
-                        .background(.white.opacity(browser.chatGPT.isPresented ? 0.15 : 0), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Commands["chatgpt.toggle"].title(browser)).help(Commands["chatgpt.toggle"].title(browser))
-            }
             Menu {
                 ForEach(["page.find", "view.zoomIn", "view.zoomOut", "view.actualSize"], id: \.self) { CommandButton(id: $0, browser: browser) }
                 Divider()
@@ -220,49 +204,5 @@ private struct NoticeView: View {
         Text(text).font(.system(size: 13, weight: .medium)).padding(.horizontal, 16).frame(height: 36)
             .background(Color.ink, in: Capsule()).overlay(Capsule().strokeBorder(.white.opacity(0.18))).padding(.bottom, 24)
             .onAppear { AccessibilityNotification.Announcement(text).post() }
-    }
-}
-
-struct ChatGPTMark: View {
-    var body: some View {
-        Artwork(name: "ChatGPT").frame(width: 19, height: 19).accessibilityHidden(true)
-    }
-}
-
-private struct ChatGPTSidebar: View {
-    let session: ChatGPTSession
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                ChatGPTMark().padding(.trailing, 4)
-                Text("ChatGPT").font(.system(size: 14, weight: .semibold))
-                Spacer()
-                if case .loading = session.status { ProgressView().controlSize(.small).padding(.trailing, 6) }
-                Tool("house", "ChatGPT Home", action: session.goHome)
-                Tool("arrow.clockwise", "Reload ChatGPT", action: session.reload)
-                Tool("xmark", "Close ChatGPT") { session.isPresented = false }
-            }
-            .padding(.leading, 8).frame(height: 42)
-            ZStack {
-                if let view = session.webView {
-                    WebContent(view: view)
-                }
-                if case .failed(let message) = session.status {
-                    ContentUnavailableView {
-                        Label("Can’t open ChatGPT", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("Try Again", action: session.reload)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.ink)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .padding([.horizontal, .bottom], 8)
-        .background(Color.chrome)
     }
 }

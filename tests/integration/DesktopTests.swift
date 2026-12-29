@@ -10,7 +10,7 @@ struct DesktopTests {
               let provider = CGDataProvider(url: url as CFURL),
               CGFont(provider)?.postScriptName as String? == "GrenzeGotisch-Regular"
         else { fatalError("Missing or incorrect Grenze Gotisch font in app bundle") }
-        for name in ["Mark", "Pass", "field", "solar", "orbit", "ChatGPT"] {
+        for name in ["Mark", "Pass", "field", "solar", "orbit"] {
             guard let image = app.image(forResource: name),
                   image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil
             else { fatalError("Cannot load bundled artwork \(name)") }
@@ -130,22 +130,6 @@ struct DesktopTests {
 
         let browser = Browser()
         let tab = browser.selected
-        precondition(!browser.chatGPT.isPresented && browser.chatGPT.webView == nil)
-        precondition(ChatGPTSession.home.absoluteString == "https://chatgpt.com/")
-        for address in ["https://chatgpt.com/c/123", "https://auth.openai.com/log-in"] {
-            precondition(ChatGPTSession.destination(for: URL(string: address)!, clicked: false) == .sidebar)
-        }
-        for address in ["https://example.org", "https://chatgpt.com.example.org", "http://chatgpt.com",
-                        "https://chatgpt.com:8443"] {
-            let url = URL(string: address)!
-            precondition(ChatGPTSession.destination(for: url, clicked: true) == .browser)
-            precondition(ChatGPTSession.destination(for: url, clicked: false) == .blocked)
-        }
-        for address in ["file:///tmp/page.html", "ichor://start", "https://example.org@chatgpt.com"] {
-            precondition(ChatGPTSession.destination(for: URL(string: address)!, clicked: true) == .blocked)
-        }
-        print("ChatGPT sidebar starts offline and restricts top-level navigation")
-
         for address in ["file://remote.invalid/page.html", "https://", "ftp://example.org",
                         "javascript:alert(1)", "https://user@example.org", "relative/file.html",
                         "../file.html", "example.org:65536", "https://bad..host"] {
@@ -206,7 +190,6 @@ struct DesktopTests {
         await active.render(width: 200, using: renderer)
         precondition(active.frame?.page.url == page && active.frame?.image.width == 200)
         try await checkWeb(in: browser, renderer: renderer)
-        precondition(browser.chatGPT.webView == nil)
         print("Desktop navigation, rendering, snapshots and error recovery passed")
     }
 }
