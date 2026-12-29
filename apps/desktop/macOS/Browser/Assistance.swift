@@ -156,7 +156,7 @@ extension Browser {
         if tab.isResting { return try await wakeInBackground(tab).capture().document }
         guard let url = tab.url, url.isFileURL else { throw Message("This tab has no page to read.") }
         let bytes = try Data(contentsOf: url)
-        let dr = try DocumentRenderer(helper: Bundle.main.bundleURL.appending(path: "Contents/MacOS/BloodletterReader"), fonts: try ReaderPage.fonts())
+        let dr = try DocumentRenderer(helper: ReaderPage.helperURL, fonts: try ReaderPage.fonts())
         defer { Task { await dr.close() } }
         let parsed = try await dr.extractHTML(bytes, baseURL: url)
         return try PageDocument.validated(parsed.document)

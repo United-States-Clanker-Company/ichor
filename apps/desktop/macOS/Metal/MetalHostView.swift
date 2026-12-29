@@ -36,6 +36,7 @@ import QuartzCore
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -124,7 +125,7 @@ import QuartzCore
         let layers = delegate.buildScene(size: bounds.size, scale: scale)
         presentedLayers = layers
         cachedA11y = nil
-        renderer.render(layers: layers, to: metalLayer, clearColor: .ink)
+        renderer.render(layers: layers, to: metalLayer, clearColor: .ink, synchronous: displayLink == nil)
 
         if capturing {
             MetalContext.shared.stopCapture()

@@ -148,11 +148,16 @@ extension URL {
     @ObservationIgnored var automationEnded: (() -> Void)?
     @ObservationIgnored private(set) var isClosed = false
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var activeFetchID = UUID()
     @ObservationIgnored private var docRenderer: DocumentRenderer?
     @ObservationIgnored private var pictureList: [DocumentRenderer.Picture] = []
     @ObservationIgnored private var pendingScrollRestore: Double?
 
-    var url: URL { failure?.url ?? pending ?? location }
+    var url: URL {
+        if let failure { return failure.url }
+        if location.absoluteString == "about:blank", let pending { return pending }
+        return location
+    }
 
     static let lightColors = DocumentRenderer.Colors(
         paper: "#FFFFFF", ink: "#111519", muted: "#586069", link: "#1A56DB", rule: "#D0D7DE",
@@ -244,9 +249,55 @@ extension URL {
         context.host?.pageNeedsRender(self)
 
         let myVisit = UUID()
+        activeFetchID = myVisit
         loadTask = Task { [weak self] in
             guard let self else { return }
             await self.performFetch(target, method: method, body: body, contentType: contentType, visitID: myVisit)
+        }
+    }
+
+    func loadHTML(_ html: String, url: URL) {
+        loadTask?.cancel()
+        pending = url
+        failure = nil
+        loading = true
+        progress = 0.4
+        let myVisit = UUID()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                self.context.host?.pageLeft(self)
+                self.visit = myVisit
+                self.place = (0, "")
+                self.pending = nil
+                self.location = url
+                self.painted = false
+                self.context.host?.pageCommitted(self)
+                let dr = try DocumentRenderer(helper: ReaderPage.helperURL, fonts: ReaderPage.fonts())
+                if let old = self.docRenderer { Task { await old.close() } }
+                self.docRenderer = dr
+                let parsed = try await dr.extractHTML(Data(html.utf8), baseURL: url)
+                guard !self.isClosed, self.visit == myVisit else { return }
+                self.extracted = parsed
+                self.title = parsed.page_title.isEmpty ? (url.host ?? url.lastPathComponent) : parsed.page_title
+                for ctrl in parsed.controls {
+                    self.controlValues[ctrl.id] = ctrl.value
+                    self.controlChecked[ctrl.id] = ctrl.checked
+                    if let sel = ctrl.options.firstIndex(where: \.selected) { self.controlSelectedIndex[ctrl.id] = sel }
+                    else if !ctrl.options.isEmpty { self.controlSelectedIndex[ctrl.id] = 0 }
+                }
+                try await dr.open(parsed.full_document, pictures: [])
+                try await self.relayout(width: 900, scale: 2, zoom: 100, force: true)
+                self.loading = false
+                self.progress = 1.0
+                self.painted = true
+                self.context.host?.pageFinished(self)
+                self.context.host?.pageNeedsRender(self)
+            } catch {
+                self.loading = false
+                self.failure = (url, error.localizedDescription)
+                self.painted = true
+            }
         }
     }
 
@@ -295,7 +346,9 @@ extension URL {
         if case .session(let state, _) = source { return state }
         guard location.absoluteString != "about:blank" else { return nil }
         let saved = SavedSession(back: backStack, current: NavEntry(url: location, title: title, scrollY: scrollY), forward: forwardStack)
-        return try? JSONEncoder().encode(saved)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return try? encoder.encode(saved)
     }
 
     func close() {
@@ -429,7 +482,7 @@ extension URL {
             context.host?.pageCommitted(self)
 
             // Parse HTML inside sandboxed BloodletterReader ('H')
-            let helperURL = Bundle.main.bundleURL.appending(path: "Contents/MacOS/BloodletterReader")
+            let helperURL = ReaderPage.helperURL
             let fonts = try ReaderPage.fonts()
             if let old = docRenderer {
                 docRenderer = nil
@@ -492,9 +545,14 @@ extension URL {
             context.host?.pageFinished(self)
             context.host?.pageNeedsRender(self)
         } catch is CancellationError {
-            loading = false
-            pending = nil
+            if activeFetchID == visitID {
+                loading = false
+                pending = nil
+            }
         } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled || activeFetchID != visitID {
+                return
+            }
             pending = nil
             loading = false
             progress = 0
@@ -663,7 +721,8 @@ extension URL {
 
     func capture() async throws -> Capture {
         guard let extracted else { throw Message("This page has no readable content.") }
-        let validated = try PageDocument.validated(extracted.document)
+        var validated = try PageDocument.validated(extracted.document)
+        if validated.captured == 0 { validated.captured = Date.now.timeIntervalSince1970 }
         let pics = extracted.pictures.map { Capture.Picture(src: $0.src, width: $0.width, height: $0.height) }
         return Capture(readable: extracted.readable, sensitive: extracted.sensitive, pictures: pics, document: validated)
     }
@@ -735,16 +794,29 @@ extension URL {
         guard let actionURL = URL(string: form.action) else { throw Message("Invalid form action URL.") }
         touchedControls.removeAll()
         if form.method == "POST" {
-            var comps = URLComponents()
-            comps.queryItems = pairs.map { URLQueryItem(name: $0.0, value: $0.1) }
-            let body = Data((comps.percentEncodedQuery ?? "").utf8)
-            load(actionURL, method: "POST", body: body, contentType: "application/x-www-form-urlencoded")
+            let encoded = pairs.map { "\(Self.formEncode($0.0))=\(Self.formEncode($0.1))" }.joined(separator: "&")
+            load(actionURL, method: "POST", body: Data(encoded.utf8), contentType: "application/x-www-form-urlencoded")
         } else {
             var comps = URLComponents(url: actionURL, resolvingAgainstBaseURL: true)
             comps?.queryItems = pairs.map { URLQueryItem(name: $0.0, value: $0.1) }
             guard let target = comps?.url else { return }
             load(target)
         }
+    }
+
+    private static func formEncode(_ value: String) -> String {
+        var out = ""
+        for byte in value.utf8 {
+            switch byte {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2A, 0x2D, 0x2E, 0x5F:
+                out.append(Character(UnicodeScalar(byte)))
+            case 0x20:
+                out.append("+")
+            default:
+                out.append(String(format: "%%%02X", byte))
+            }
+        }
+        return out
     }
 
     // MARK: Resources & Previews

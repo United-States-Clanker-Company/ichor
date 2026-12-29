@@ -41,6 +41,7 @@ import Metal
     private var localRenderTasks: [UUID: (width: Int, revision: UUID, task: Task<Void, Never>)] = [:]
     private var webLayoutTasks: [UUID: Task<Void, Never>] = [:]
     private var readerLayoutTasks: [UUID: Task<Void, Never>] = [:]
+    private var readerLayoutTarget: [UUID: (Int, Double, Int)] = [:]
     private var previewTextures: [UUID: (imageID: ObjectIdentifier, texture: MTLTexture)] = [:]
     private var noticeTask: Task<Void, Never>?
     private var lastNotice: String?
@@ -579,12 +580,13 @@ import Metal
     }
 
     private func triggerReaderLayout(tab: Tab, reader: ReaderPage, width: Double, scale: Double) {
-        let targetW = width
-        if let l = reader.layout, abs(Double(l.pixelWidth) / scale - targetW) < 2,
-           case .bloodletter = reader.surface { return }
+        if case .failed = reader.surface { return }
+        let target = (Int(width.rounded()), scale, tab.zoom)
+        if let existing = readerLayoutTarget[reader.id], existing == target { return }
+        readerLayoutTarget[reader.id] = target
         readerLayoutTasks[reader.id]?.cancel()
         readerLayoutTasks[reader.id] = Task { [weak self] in
-            await reader.lay(width: targetW, scale: scale, zoom: tab.zoom)
+            await reader.lay(width: width, scale: scale, zoom: tab.zoom)
             self?.hostView.setNeedsRender()
         }
     }
@@ -607,6 +609,15 @@ import Metal
     }
 
     func handleMouseDown(_ point: CGPoint, event: NSEvent) {
+        // Any click inside an unfocused split pane immediately focuses that pane.
+        if browser.panel == nil {
+            for (tid, rect) in paneRects where rect.contains(point) {
+                if let tab = browser.workspace[tid], tab !== browser.selected {
+                    browser.select(tab)
+                }
+                break
+            }
+        }
         guard let hit = hostView.hitTestTarget(at: point) else {
             activeFieldID = nil
             hostView.setNeedsRender()

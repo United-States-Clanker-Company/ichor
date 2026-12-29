@@ -471,31 +471,9 @@ import Metal
 
     static func renderReader(into layer: RetainedLayer, reader: ReaderPage, rect: CGRect, hoveredID: String?,
                              leave: @escaping @MainActor () -> Void) {
-        // Reader top bar (30 pt)
         let barRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 30)
-        layer.fillRect(barRect, color: .chrome)
-        layer.fillRect(CGRect(x: barRect.minX, y: barRect.maxY - 1, width: barRect.width, height: 1), color: .divider)
-        layer.drawIcon("text.book.closed", in: CGRect(x: barRect.minX + 14, y: barRect.midY - 7, width: 14, height: 14), color: .garnet)
-
-        var parts: [String] = []
-        if case .saved(let date) = reader.origin { parts.append("Saved \(date.formatted(date: .abbreviated, time: .shortened))") }
-        else { parts.append("Reader") }
-        let left = reader.document.omitted.filter { $0.count > 0 }.map { "\($0.count) \($0.kind)" }
-        let missing = reader.document.blocksInOrder.filter { $0.kind == .figure }.count - reader.pictures.count
-        let all = left + (missing > 0 ? ["\(missing) picture\(missing == 1 ? "" : "s")"] : [])
-        if !all.isEmpty { parts.append("Not shown: " + all.joined(separator: ", ")) }
-        let note = parts.joined(separator: "  ·  ")
-        layer.drawText(note, at: CGPoint(x: barRect.minX + 36, y: barRect.minY + 8),
-                       role: .regular, size: 12, color: .secondary, maxWidth: barRect.width - 160)
-
-        let leaveLabel = reader.origin == .live ? "Show Original" : "Open Live Page"
-        let lw = RetainedLayer.measureText(leaveLabel, role: .medium, size: 12).width
-        let leaveRect = CGRect(x: barRect.maxX - lw - 20, y: barRect.minY + 3, width: lw + 12, height: 24)
-        layer.drawText(leaveLabel, at: CGPoint(x: leaveRect.minX + 6, y: leaveRect.minY + 5), role: .medium, size: 12, color: .bone)
-        layer.hitTargets.append(HitTarget(frame: leaveRect, kind: .button(id: "reader.leave"), cursor: .pointingHand))
-        layer.a11yNodes.append(A11yNode(id: "reader.leave", role: .button, label: leaveLabel, frame: leaveRect, onPress: leave))
-
         let bodyRect = CGRect(x: rect.minX, y: barRect.maxY, width: rect.width, height: max(1, rect.height - 30))
+
         switch reader.surface {
         case .preparing:
             layer.fillRect(bodyRect, color: .nightPaper)
@@ -533,6 +511,29 @@ import Metal
                 }
             }
         }
+
+        // Draw opaque Reader top bar (30 pt) on top so scrolled content clips cleanly underneath.
+        layer.fillRect(barRect, color: .chrome)
+        layer.fillRect(CGRect(x: barRect.minX, y: barRect.maxY - 1, width: barRect.width, height: 1), color: .divider)
+        layer.drawIcon("text.book.closed", in: CGRect(x: barRect.minX + 14, y: barRect.midY - 7, width: 14, height: 14), color: .garnet)
+
+        var parts: [String] = []
+        if case .saved(let date) = reader.origin { parts.append("Saved \(date.formatted(date: .abbreviated, time: .shortened))") }
+        else { parts.append("Reader") }
+        let left = reader.document.omitted.filter { $0.count > 0 }.map { "\($0.count) \($0.kind)" }
+        let missing = reader.document.blocksInOrder.filter { $0.kind == .figure }.count - reader.pictures.count
+        let all = left + (missing > 0 ? ["\(missing) picture\(missing == 1 ? "" : "s")"] : [])
+        if !all.isEmpty { parts.append("Not shown: " + all.joined(separator: ", ")) }
+        let note = parts.joined(separator: "  ·  ")
+        layer.drawText(note, at: CGPoint(x: barRect.minX + 36, y: barRect.minY + 8),
+                       role: .regular, size: 12, color: .secondary, maxWidth: barRect.width - 160)
+
+        let leaveLabel = reader.origin == .live ? "Show Original" : "Open Live Page"
+        let lw = RetainedLayer.measureText(leaveLabel, role: .medium, size: 12).width
+        let leaveRect = CGRect(x: barRect.maxX - lw - 20, y: barRect.minY + 3, width: lw + 12, height: 24)
+        layer.drawText(leaveLabel, at: CGPoint(x: leaveRect.minX + 6, y: leaveRect.minY + 5), role: .medium, size: 12, color: .bone)
+        layer.hitTargets.append(HitTarget(frame: leaveRect, kind: .button(id: "reader.leave"), cursor: .pointingHand))
+        layer.a11yNodes.append(A11yNode(id: "reader.leave", role: .button, label: leaveLabel, frame: leaveRect, onPress: leave))
     }
 
     static func renderLocalFrame(into layer: RetainedLayer, frame: Frame, rect: CGRect, scrollY: Double, zoom: Int) {

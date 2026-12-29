@@ -35,27 +35,71 @@ import UniformTypeIdentifiers
         return result
     }
 
+    private final class BoundedLoader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let limit: Int
+        private var data = Data()
+        private var continuation: CheckedContinuation<Data?, Never>?
+        private var finished = false
+
+        init(limit: Int) { self.limit = limit }
+
+        func finish(_ result: Data?) {
+            guard !finished else { return }
+            finished = true
+            continuation?.resume(returning: result)
+            continuation = nil
+        }
+
+        func run(request: URLRequest, session: URLSession) async -> Data? {
+            let task = session.dataTask(with: request)
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { cont in
+                    self.continuation = cont
+                    task.resume()
+                }
+            } onCancel: {
+                task.cancel()
+                self.finish(nil)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let kind = response.mimeType, kind.hasPrefix("image/"),
+                  response.expectedContentLength <= Int64(limit) else {
+                completionHandler(.cancel)
+                finish(nil)
+                return
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            if data.count + chunk.count > limit {
+                dataTask.cancel()
+                finish(nil)
+                return
+            }
+            data.append(chunk)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            finish(error == nil ? data : nil)
+        }
+    }
+
     private func download(_ url: URL) async -> Data? {
+        guard url.isWebAddress else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.httpShouldHandleCookies = false
-        guard url.isWebAddress, let (bytes, response) = try? await session.bytes(for: request) else { return nil }
-        defer { bytes.task.cancel() }
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let kind = response.mimeType, kind.hasPrefix("image/"),
-              response.expectedContentLength <= Self.largest else { return nil }
-        return await Task.detached(priority: .utility) { () -> Data? in
-            var data = Data()
-            do {
-                for try await byte in bytes {
-                    data.append(byte)
-                    if data.count > Self.largest {
-                        bytes.task.cancel()
-                        return nil
-                    }
-                }
-            } catch { return nil }
-            return data
-        }.value
+        let loader = BoundedLoader(limit: Self.largest)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 8
+        config.httpShouldSetCookies = false
+        let sess = URLSession(configuration: config, delegate: loader, delegateQueue: nil)
+        defer { sess.invalidateAndCancel() }
+        return await loader.run(request: request, session: sess)
     }
 
     nonisolated static func decodeBounded(_ data: Data, id: Int, widest: Int) -> DocumentRenderer.Picture? {

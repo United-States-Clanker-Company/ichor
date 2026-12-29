@@ -81,6 +81,45 @@ import Observation
         beginTransfer(item, context: context, resumeOffset: offset)
     }
 
+    private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        enum Event: Sendable {
+            case response(HTTPURLResponse)
+            case data(Data)
+        }
+        private let continuation: AsyncThrowingStream<Event, Error>.Continuation
+        private var ended = false
+
+        init(continuation: AsyncThrowingStream<Event, Error>.Continuation) {
+            self.continuation = continuation
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            if let http = response as? HTTPURLResponse {
+                continuation.yield(.response(http))
+                completionHandler(.allow)
+            } else {
+                completionHandler(.cancel)
+                finish(throwing: Message("Unexpected download response."))
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            continuation.yield(.data(data))
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            finish(throwing: error)
+        }
+
+        private func finish(throwing error: Error?) {
+            guard !ended else { return }
+            ended = true
+            if let error { continuation.finish(throwing: error) }
+            else { continuation.finish() }
+        }
+    }
+
     private func beginTransfer(_ item: Item, context: WebContext, resumeOffset: Int64) {
         guard let source = item.record.source else {
             finish(item, .failed, problem: "The original address is unknown.")
@@ -89,94 +128,104 @@ import Observation
         save(item)
         onChange?()
 
-        let session = context.session!
         let askWhere = settings().askWhereToSave
         let destFolder = folder
 
         item.task = Task { [weak self] in
             guard let self else { return }
+            var req = URLRequest(url: source)
+            if resumeOffset > 0 {
+                req.setValue("bytes=\(resumeOffset)-", forHTTPHeaderField: "Range")
+            }
+            var streamDelegate: ChunkStreamDelegate?
+            let stream = AsyncThrowingStream<ChunkStreamDelegate.Event, Error> { cont in
+                streamDelegate = ChunkStreamDelegate(continuation: cont)
+            }
+            let sess = context.makeSession(delegate: streamDelegate!)
+            let dataTask = sess.dataTask(with: req)
+            defer {
+                dataTask.cancel()
+                sess.invalidateAndCancel()
+            }
+            dataTask.resume()
+
+            var handle: FileHandle?
+            defer { try? handle?.close() }
             do {
-                var req = URLRequest(url: source)
-                if resumeOffset > 0 {
-                    req.setValue("bytes=\(resumeOffset)-", forHTTPHeaderField: "Range")
-                }
-                let (bytes, response) = try await session.bytes(for: req)
-                try Task.checkCancellation()
-                guard let http = response as? HTTPURLResponse else {
-                    throw Message("Unexpected download response.")
-                }
-                guard (200...299).contains(http.statusCode) else {
-                    throw Message("Server returned HTTP \(http.statusCode).")
-                }
-
-                let resumed = http.statusCode == 206 && resumeOffset > 0
-                let startOffset: Int64 = resumed ? resumeOffset : 0
-                if http.expectedContentLength > 0 {
-                    item.record.expected = startOffset + http.expectedContentLength
-                }
-
-                // Determine destination file on first start (not resume)
-                if item.record.hasFile != true {
-                    let suggested = Self.filename(from: http, fallback: source.lastPathComponent)
-                    var file = destFolder.appending(path: Self.safeName(suggested))
-                    if askWhere {
-                        let panel = NSSavePanel()
-                        panel.directoryURL = destFolder
-                        panel.nameFieldStringValue = file.lastPathComponent
-                        let answer: NSApplication.ModalResponse
-                        if let window = NSApp.keyWindow { answer = await panel.beginSheetModal(for: window) }
-                        else { answer = panel.runModal() }
-                        guard answer == .OK, let chosen = panel.url else {
-                            self.finish(item, .cancelled)
-                            return
-                        }
-                        try? FileManager.default.removeItem(at: chosen)
-                        file = chosen
-                    }
-                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    item.record.file = Self.unused(file)
-                    item.record.hasFile = true
-                    self.save(item)
-                }
-
-                guard let partial = item.partial else { throw Message("Missing destination path.") }
-                if !resumed || !FileManager.default.fileExists(atPath: partial.path) {
-                    FileManager.default.createFile(atPath: partial.path, contents: nil)
-                }
-                let handle = try FileHandle(forWritingTo: partial)
-                defer { try? handle.close() }
-                if resumed {
-                    try handle.seekToEnd()
-                } else {
-                    try handle.truncate(atOffset: 0)
-                    item.record.received = 0
-                }
-
-                // Stream in chunks off the main actor
-                var received = startOffset
-                var chunk = Data()
-                chunk.reserveCapacity(65536)
+                var received: Int64 = 0
                 var lastReport = ContinuousClock.now
-                for try await byte in bytes {
+                var gotResponse = false
+
+                for try await event in stream {
                     try Task.checkCancellation()
-                    chunk.append(byte)
-                    if chunk.count >= 32768 {
-                        try handle.write(contentsOf: chunk)
+                    switch event {
+                    case .response(let http):
+                        guard (200...299).contains(http.statusCode) else {
+                            throw Message("Server returned HTTP \(http.statusCode).")
+                        }
+                        gotResponse = true
+                        let resumed = http.statusCode == 206 && resumeOffset > 0
+                        let startOffset: Int64 = resumed ? resumeOffset : 0
+                        if http.expectedContentLength > 0 {
+                            item.record.expected = startOffset + http.expectedContentLength
+                        }
+
+                        if item.record.hasFile != true {
+                            let suggested = Self.filename(from: http, fallback: source.lastPathComponent)
+                            var file = destFolder.appending(path: Self.safeName(suggested))
+                            if askWhere {
+                                let panel = NSSavePanel()
+                                panel.directoryURL = destFolder
+                                panel.nameFieldStringValue = file.lastPathComponent
+                                let answer: NSApplication.ModalResponse
+                                if let window = NSApp.keyWindow { answer = await panel.beginSheetModal(for: window) }
+                                else { answer = panel.runModal() }
+                                guard answer == .OK, let chosen = panel.url else {
+                                    self.finish(item, .cancelled)
+                                    return
+                                }
+                                try? FileManager.default.removeItem(at: chosen)
+                                file = chosen
+                            }
+                            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                            item.record.file = Self.unused(file)
+                            item.record.hasFile = true
+                            self.save(item)
+                        }
+
+                        guard let partial = item.partial else { throw Message("Missing destination path.") }
+                        if !resumed || !FileManager.default.fileExists(atPath: partial.path) {
+                            FileManager.default.createFile(atPath: partial.path, contents: nil)
+                        }
+                        let fh = try FileHandle(forWritingTo: partial)
+                        if resumed {
+                            try fh.seekToEnd()
+                            received = startOffset
+                        } else {
+                            try fh.truncate(atOffset: 0)
+                            received = 0
+                            item.record.received = 0
+                        }
+                        handle = fh
+
+                    case .data(let chunk):
+                        guard let fh = handle else { continue }
+                        try fh.write(contentsOf: chunk)
                         received += Int64(chunk.count)
-                        chunk.removeAll(keepingCapacity: true)
                         let now = ContinuousClock.now
-                        if now - lastReport >= .milliseconds(80) {
+                        if now - lastReport >= .milliseconds(60) {
                             lastReport = now
                             item.record.received = received
                             self.onChange?()
                         }
                     }
                 }
-                if !chunk.isEmpty {
-                    try handle.write(contentsOf: chunk)
-                    received += Int64(chunk.count)
-                }
-                try handle.close()
+
+                try Task.checkCancellation()
+                guard item.record.state == .running else { return }
+                guard gotResponse, let partial = item.partial else { throw Message("The download ended unexpectedly.") }
+                try handle?.close()
+                handle = nil
                 item.record.received = received
                 item.record.resume = nil
 
@@ -203,7 +252,6 @@ import Observation
                 self.finish(item, .finished)
             } catch is CancellationError {
                 if item.record.state == .running {
-                    // Keep partial file so retry can resume with HTTP Range
                     item.record.resume = Data("range".utf8)
                     self.finish(item, .cancelled)
                 }

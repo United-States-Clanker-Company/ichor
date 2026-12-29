@@ -41,12 +41,18 @@ import Foundation
         super.init(window: win)
         win.delegate = self
         hostView.delegate = self
+        hostView.setNeedsRender()
 
         keyField.onSubmit = { [weak self] in self?.saveProviderKey() }
         keyField.onCancel = { [weak self] in self?.editingProvider = nil; self?.activeFieldID = nil; self?.hostView.setNeedsRender() }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        hostView.renderNow()
+    }
 
     func windowWillClose(_ notification: Notification) { recorder.end(); recordingCommandID = nil }
     func needsAnimation() -> Bool { false }

@@ -32,12 +32,13 @@ import simd
 
     /// Renders all layers into `metalLayer`'s next drawable.
     @discardableResult
-    func render(layers: [RetainedLayer], to metalLayer: CAMetalLayer, clearColor: RGBA = .ink) -> Bool {
+    func render(layers: [RetainedLayer], to metalLayer: CAMetalLayer, clearColor: RGBA = .ink, synchronous: Bool = false) -> Bool {
         let width = Int(metalLayer.drawableSize.width)
         let height = Int(metalLayer.drawableSize.height)
         guard width > 0, height > 0 else { return false }
 
         inFlight.wait()
+        metalLayer.presentsWithTransaction = synchronous
         guard let drawable = metalLayer.nextDrawable() else {
             inFlight.signal()
             return false
@@ -47,9 +48,11 @@ import simd
         let s = slot
         slot = (slot + 1) % Self.maxInFlight
 
+        var committedCB: MTLCommandBuffer?
         let ok = encode(layers: layers, target: drawable.texture, width: width, height: height,
                         slot: s, clearColor: clearColor) { [weak self] cb in
-            cb.present(drawable)
+            committedCB = cb
+            if !synchronous { cb.present(drawable) }
             cb.addCompletedHandler { [weak self] finished in
                 let gpuUs = (finished.gpuEndTime - finished.gpuStartTime) * 1e6
                 Task { @MainActor [weak self] in
@@ -61,6 +64,10 @@ import simd
         if !ok {
             inFlight.signal()
             return false
+        }
+        if synchronous, let cb = committedCB {
+            cb.waitUntilScheduled()
+            drawable.present()
         }
         context.stats.lastCpuEncodeUs = Double(DispatchTime.now().uptimeNanoseconds - encodeStart) / 1e3
         context.stats.framesSubmitted += 1

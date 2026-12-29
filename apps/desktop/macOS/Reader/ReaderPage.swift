@@ -25,6 +25,7 @@ import Observation
     private(set) var pictureTextures: [UInt32: MTLTexture] = [:]
     private(set) var matches: [Match] = []
     private(set) var match = -1
+    private(set) var lastZoom = 100
     var scrollY: Double = 0
     /// Where to scroll once laid out, by block id.
     var target: String?
@@ -49,8 +50,22 @@ import Observation
         codeInk: "#DDDAD5", codePaper: "#161B20", mark: "#5A2530"
     )
 
+    static var overrideBundleURL: URL?
+
+    static var appBundleURL: URL {
+        if let overrideBundleURL { return overrideBundleURL }
+        if let env = ProcessInfo.processInfo.environment["ICHOR_APP_BUNDLE"], !env.isEmpty {
+            return URL(fileURLWithPath: env)
+        }
+        return Bundle.main.bundleURL
+    }
+
+    static var helperURL: URL {
+        appBundleURL.appending(path: "Contents/MacOS/BloodletterReader")
+    }
+
     static func fonts() throws -> DocumentRenderer.Fonts {
-        try .bundled(in: Bundle.main.resourceURL!.appending(path: "Fonts"))
+        try .bundled(in: appBundleURL.appending(path: "Contents/Resources/Fonts"))
     }
 
     func lay(width: Double, scale: Double, zoom: Int) async {
@@ -64,7 +79,7 @@ import Observation
             switch surface {
             case .preparing:
                 style = wanted
-                renderer = try DocumentRenderer(helper: Bundle.main.bundleURL.appending(path: "Contents/MacOS/BloodletterReader"), fonts: Self.fonts())
+                renderer = try DocumentRenderer(helper: Self.helperURL, fonts: Self.fonts())
                 try await renderer.open(document, pictures: pictures)
             case .bloodletter(let existing, _):
                 guard wanted != style else { return }
@@ -76,6 +91,7 @@ import Observation
             let nextLayout = try await renderer.layout(wanted)
             let scene = try await renderer.gpuScene(of: nextLayout, top: 0, rows: 0)
             let geo = try await renderer.geometry(of: nextLayout, top: 0, rows: nextLayout.pixelHeight)
+            lastZoom = zoom
             layout = nextLayout
             pieces = geo
             surface = .bloodletter(renderer, scene)

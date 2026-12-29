@@ -3,6 +3,7 @@ import AppKit
 /// Pure AppKit application delegate managing Metal-rendered browser windows, private windows,
 /// Settings window, native NSMenu bar and global shortcut interception. Zero SwiftUI.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    static var onDidFinishLaunching: ((AppDelegate) -> Void)?
     let browser: Browser
     let renderer = Renderer(executable: Bundle.main.bundleURL.appending(path: "Contents/MacOS/Bloodletter"))
     var active: Browser
@@ -71,7 +72,7 @@ import AppKit
             return event
         }
 
-        IchorMain.onDidFinishLaunching?(self)
+        Self.onDidFinishLaunching?(self)
     }
 
     func activeController() -> BrowserWindowController? {
@@ -140,7 +141,7 @@ import AppKit
     private func buildMainMenu() {
         let main = NSMenu()
         func addTop(_ title: String, _ setup: (NSMenu) -> Void) {
-            let item = NSMenuItem()
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let sub = NSMenu(title: title)
             sub.autoenablesItems = false
             sub.delegate = self

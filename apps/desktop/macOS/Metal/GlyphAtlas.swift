@@ -45,6 +45,7 @@ import simd
     private var shelfY = 1
     private var shelfH = 0
     private var blMap: [BloodletterKey: Entry] = [:]
+    private var uploadedEpochs: [UUID: UInt32] = [:]
     private var chromeMap: [ChromeGlyphKey: Entry] = [:]
     private var iconMap: [IconKey: Entry] = [:]
     private var ctFonts: [UInt32: CTFont] = [:]
@@ -68,6 +69,7 @@ import simd
         shelfY = 1
         shelfH = 0
         blMap.removeAll(keepingCapacity: true)
+        uploadedEpochs.removeAll(keepingCapacity: true)
         chromeMap.removeAll(keepingCapacity: true)
         iconMap.removeAll(keepingCapacity: true)
         generation &+= 1
@@ -76,6 +78,15 @@ import simd
     /// Removes all cached Bloodletter masks belonging to a closed document session.
     func evict(session: UUID) {
         blMap = blMap.filter { $0.key.session != session }
+        uploadedEpochs.removeValue(forKey: session)
+    }
+
+    func hasUploaded(session: UUID, epoch: UInt32) -> Bool {
+        uploadedEpochs[session] == epoch
+    }
+
+    func markUploaded(session: UUID, epoch: UInt32) {
+        uploadedEpochs[session] = epoch
     }
 
     private func allocate(width: Int, height: Int) -> (x: Int, y: Int)? {

@@ -89,7 +89,7 @@ import Observation
     var title: String {
         if let reader, !reader.document.title.isEmpty { return reader.document.title }
         if let web {
-            if web.failure == nil && !web.title.isEmpty { return web.title }
+            if !web.title.isEmpty { return web.title }
             return web.url.host ?? web.url.absoluteString
         }
         if isResting && !savedTitle.isEmpty { return savedTitle }

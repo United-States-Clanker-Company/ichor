@@ -228,7 +228,7 @@ import Foundation
         var y = listTop - state.paletteScrollY
         for (idx, entry) in state.paletteEntries.enumerated() {
             let row = CGRect(x: rect.minX + 8, y: y, width: w - 16, height: 42)
-            if row.maxY >= listTop && row.minY <= listBottom {
+            if row.minY >= listTop - 2 && row.maxY <= listBottom {
                 let sel = idx == state.paletteSelection
                 if sel { layer.fillRect(row, color: .raised, radius: 8) }
                 layer.drawIcon(entry.icon, in: CGRect(x: row.minX + 10, y: row.midY - 8, width: 16, height: 16),
@@ -281,7 +281,7 @@ import Foundation
             for (idx, res) in state.recallResults.enumerated() {
                 let rowH: CGFloat = res.excerpt == nil ? 58 : 88
                 let row = CGRect(x: rect.minX + 8, y: y, width: w - 16, height: rowH)
-                if row.maxY >= listTop && row.minY <= listBottom {
+                if row.minY >= listTop - 2 && row.maxY <= listBottom {
                     if idx == state.recallSelection { layer.fillRect(row, color: .raised, radius: 8) }
                     layer.drawText(res.title.isEmpty ? res.url.absoluteString : res.title,
                                    at: CGPoint(x: row.minX + 10, y: row.minY + 8), role: .medium, size: 14, color: .white, maxWidth: row.width - 20)
@@ -301,7 +301,7 @@ import Foundation
             }
             for (idx, item) in state.recallSaved.enumerated() {
                 let row = CGRect(x: rect.minX + 8, y: y, width: w - 16, height: 42)
-                if row.maxY >= listTop && row.minY <= listBottom {
+                if row.minY >= listTop - 2 && row.maxY <= listBottom {
                     if idx == state.recallSelection { layer.fillRect(row, color: .raised, radius: 8) }
                     layer.drawText(item.title, at: CGPoint(x: row.minX + 10, y: row.minY + 5), role: .regular, size: 14, color: .white, maxWidth: row.width - 20)
                     layer.drawText(item.url.host ?? "", at: CGPoint(x: row.minX + 10, y: row.minY + 23), role: .regular, size: 11, color: .secondary, maxWidth: row.width - 20)
@@ -322,7 +322,7 @@ import Foundation
                 y += 32
                 for entry in day.entries {
                     let row = CGRect(x: rect.minX + 8, y: y, width: w - 16, height: 42)
-                    if row.maxY >= listTop && row.minY <= listBottom {
+                    if row.minY >= listTop - 2 && row.maxY <= listBottom {
                         if flatIndex == state.recallSelection { layer.fillRect(row, color: .raised, radius: 8) }
                         layer.drawText(entry.title.isEmpty ? entry.url.absoluteString : entry.title,
                                        at: CGPoint(x: row.minX + 10, y: row.minY + 5), role: .regular, size: 14, color: .white, maxWidth: row.width - 20)

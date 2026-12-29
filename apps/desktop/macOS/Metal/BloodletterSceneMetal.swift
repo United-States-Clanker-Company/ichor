@@ -3,8 +3,9 @@ import Metal
 import simd
 
 extension BloodletterScene {
-    /// Uploads all new 8-bit glyph masks into the shared Metal R8Unorm atlas.
+    /// Uploads all new 8-bit glyph masks into the shared Metal R8Unorm atlas (once per epoch).
     @MainActor func uploadMasks(session: UUID, atlas: GlyphAtlas) {
+        if atlas.hasUploaded(session: session, epoch: epoch) { return }
         if resetAtlas { atlas.evict(session: session) }
         for m in newMasks where m.width > 0 && m.height > 0 {
             m.coverage.withUnsafeBytes { raw in
@@ -13,6 +14,7 @@ extension BloodletterScene {
                                                 width: Int(m.width), height: Int(m.height), coverage: base)
             }
         }
+        atlas.markUploaded(session: session, epoch: epoch)
     }
 
     /// Emits visible primitives for device viewport `[originX, originY]` scrolled by `scrollYPx`
