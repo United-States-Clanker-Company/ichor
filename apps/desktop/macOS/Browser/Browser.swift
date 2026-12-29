@@ -1,6 +1,6 @@
+import AppKit
 import Observation
 import UniformTypeIdentifiers
-import WebKit
 
 /// One window's worth of browsing: its workspaces, what is visible, and when tabs rest.
 @MainActor @Observable final class Browser {
@@ -12,25 +12,25 @@ import WebKit
     private(set) var workspace: Workspace
     private(set) var closed: [ClosedTab]
     let downloads: Downloads
-    var settings: Settings { didSet { if settings != oldValue { settingsChanged() } } }
+    var settings: Settings { didSet { if settings != oldValue { settingsChanged(); notifyChange() } } }
     var address = ""
-    var focusRequest = 0
-    var findRequest = 0
-    var isFinding = false
-    var findText = ""
+    var focusRequest = 0 { didSet { notifyChange() } }
+    var findRequest = 0 { didSet { notifyChange() } }
+    var isFinding = false { didSet { notifyChange() } }
+    var findText = "" { didSet { notifyChange() } }
     @ObservationIgnored private weak var finding: Tab?
-    var panel: Panel?
-    var message: String?
-    var showsAutomation = false
+    var panel: Panel? { didSet { notifyChange() } }
+    var message: String? { didSet { notifyChange() } }
+    var showsAutomation = false { didSet { notifyChange() } }
     let activity: ActivityHistory
     @ObservationIgnored let helper = ProviderHelper(executable: Bundle.main.bundleURL.appending(path: "Contents/MacOS/Bloodletter"))
-    /// A short confirmation that fades by itself.
-    var notice: String?
+    var notice: String? { didSet { notifyChange() } }
     @ObservationIgnored var memories: [UUID: Task<Recall?, Never>] = [:]
     @ObservationIgnored lazy var pictureReader = PictureReader()
     @ObservationIgnored var savedOffers: [ContextOffer] = []
     @ObservationIgnored var madeResearch: ResearchSession?
     @ObservationIgnored var madeAutomation: AutomationSession?
+    @ObservationIgnored var onChange: (() -> Void)?
 
     @ObservationIgnored let library: Library?
     @ObservationIgnored private var contexts: [UUID: WebContext] = [:]
@@ -44,7 +44,6 @@ import WebKit
     @ObservationIgnored private var closing: [(record: TabRecord, position: Int, state: Library.SavedState)] = []
     @ObservationIgnored private var removedTabs: [UUID] = []
     @ObservationIgnored private var removedWorkspaces: [UUID] = []
-    /// Bytes of addresses the user deleted in this session. Saved page state that mentions one is not written again.
     @ObservationIgnored private var forgotten: [Data] = []
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var saveSoon: Task<Void, Never>?
@@ -52,7 +51,8 @@ import WebKit
     @ObservationIgnored private var pressureSource: DispatchSourceMemoryPressure?
     @ObservationIgnored private(set) var sweeping = false
 
-    /// A window that keeps nothing. Its cookies and history live in memory and go with it.
+    func notifyChange() { onChange?() }
+
     init() {
         isPrivate = true
         library = nil
@@ -97,7 +97,6 @@ import WebKit
         case nil: break
         }
         finishSetup()
-        // Rows for tabs that no longer load, or that the user chose not to reopen, become closed tabs.
         let live = Set(workspaces.flatMap { $0.tabs.map(\.id) })
         for record in session.tabs {
             if live.contains(record.id) { savedTabs[record.id] = (record, -1) }
@@ -113,6 +112,7 @@ import WebKit
     private func finishSetup() {
         for context in contexts.values { context.host = self }
         downloads.settings = { [weak self] in self?.settings ?? Settings() }
+        downloads.onChange = { [weak self] in self?.notifyChange() }
         refreshVisibility()
     }
 
@@ -133,7 +133,6 @@ import WebKit
         refreshVisibility()
     }
 
-    /// Brings the visible panes in line with the layout. The only place tabs become active or warm.
     private func refreshVisibility() {
         let visible = workspace.visible
         for tab in shown where !visible.contains(where: { $0 === tab }) {
@@ -154,7 +153,16 @@ import WebKit
         }
         if !visible.contains(where: { $0.url == nil }) { Etching.scheduleRelease() }
         if isFinding && finding !== selected { endFind() }
+        syncAddressFromSelected()
         saveLater()
+        notifyChange()
+    }
+
+    func syncAddressFromSelected() {
+        let tab = selected
+        guard let url = tab.url else { address = "ichor://start"; return }
+        if !url.isFileURL { address = url.absoluteString; return }
+        address = Sample.allCases.first { $0.url == url }?.address ?? url.path
     }
 
     private func wake(_ tab: Tab) {
@@ -164,7 +172,7 @@ import WebKit
             let awake = tab.revision
             Task {
                 let picture = await pictures.load(tab.id)
-                if tab.web?.painted == false { tab.setPreview(picture, at: awake) }
+                if tab.web?.painted == false { tab.setPreview(picture, at: awake); self.notifyChange() }
             }
             return
         }
@@ -173,10 +181,10 @@ import WebKit
             tab.setPreview(await pictures.load(tab.id), at: resting)
             let state = try? await library?.state(of: tab.id)
             tab.wake(at: resting, state: state)
+            self.notifyChange()
         }
     }
 
-    /// Loads a resting tab without showing it. The next sweep puts it back to rest.
     func wakeInBackground(_ tab: Tab) async throws -> WebPage {
         let resting = tab.revision
         let state: Data? = if case .suspended(let state) = tab.content { state } else { try await library?.state(of: tab.id) }
@@ -203,11 +211,10 @@ import WebKit
         let home = other.flatMap(home(of:)) ?? workspace
         home.insert(tab, after: other)
         if let url { tab.visit(url) }
-        if select { self.select(tab) } else { tab.web?.start(); saveLater() }
+        if select { self.select(tab) } else { tab.web?.start(); saveLater(); notifyChange() }
         return tab
     }
 
-    /// Closes a tab. One that never showed anything is not worth remembering.
     func close(_ tab: Tab, remembered: Bool = true) {
         guard let home = home(of: tab) else { return }
         let position = home.tabs.firstIndex { $0 === tab } ?? 0
@@ -247,7 +254,6 @@ import WebKit
         select(tab)
     }
 
-    /// Reopens everything closed in the same minute as the last tab, such as a finished session.
     func reopenLastSession() async {
         guard let last = closed.first?.closed else { return }
         for item in closed.filter({ last.timeIntervalSince($0.closed) < 60 }).reversed() { await reopenClosed(item) }
@@ -255,8 +261,6 @@ import WebKit
 
     func home(ofClosed item: ClosedTab) -> WebContext? { workspaces.first { $0.id == item.tab.workspace }?.context }
 
-    /// Removes closed tabs, page state, downloads and pictures that mention something deleted from history.
-    /// Open tabs stay open. Those at rest lose back entries that mention it.
     func forgetTraces(of needles: [String], in context: WebContext, closedTabs matches: (ClosedTab) -> Bool, downloads wanted: (DownloadRecord) -> Bool,
                       pictures matching: (Tab) -> Bool) async {
         forgotten += needles.map { Data($0.utf8) }
@@ -270,6 +274,7 @@ import WebKit
         closed.removeAll { gone.contains($0.id) || removed.contains($0.id) }
         for item in saved { downloads.drop(item) }
         await previews(for: context).remove(workspaces.filter { $0.context === context }.flatMap(\.tabs).filter(matching).map(\.id))
+        notifyChange()
     }
 
     private func kept(_ state: Library.SavedState) -> Library.SavedState {
@@ -287,19 +292,19 @@ import WebKit
         select(tab)
     }
 
-    func togglePin(_ tab: Tab) { workspace.move(tab, to: tab.pinned ? .loose : .pinned); saveLater() }
+    func togglePin(_ tab: Tab) { workspace.move(tab, to: tab.pinned ? .loose : .pinned); saveLater(); notifyChange() }
     func move(_ tab: Tab, to destination: Workspace.Destination, before other: Tab? = nil) {
         workspace.move(tab, to: destination, before: other)
         saveLater()
+        notifyChange()
     }
-    func nudge(_ step: Int) { workspace.nudge(selected, by: step); saveLater() }
-    func groupSelected(named name: String = "New Group") { workspace.group([selected], named: name); saveLater() }
-    func update(_ group: UUID, _ change: (inout TabGroup) -> Void) { workspace.update(group, change); saveLater() }
-    func ungroup(_ group: UUID) { workspace.ungroup(group); saveLater() }
+    func nudge(_ step: Int) { workspace.nudge(selected, by: step); saveLater(); notifyChange() }
+    func groupSelected(named name: String = "New Group") { workspace.group([selected], named: name); saveLater(); notifyChange() }
+    func update(_ group: UUID, _ change: (inout TabGroup) -> Void) { workspace.update(group, change); saveLater(); notifyChange() }
+    func ungroup(_ group: UUID) { workspace.ungroup(group); saveLater(); notifyChange() }
 
     // MARK: Panes
 
-    /// Opens another pane, using the most recent hidden tab or a new one.
     func split(_ axis: Layout.Axis, with tab: Tab? = nil) {
         guard workspace.layout.tabs.count < Layout.maximumPanes else { return }
         let other = tab ?? Tab(context: workspace.context)
@@ -314,13 +319,12 @@ import WebKit
     }
 
     func focusPane(_ step: Int) { workspace.layout.focusNext(step); refreshVisibility() }
-    func resize(_ split: UUID, to fraction: Double) { workspace.layout.resize(split, to: fraction); saveLater() }
+    func resize(_ split: UUID, to fraction: Double) { workspace.layout.resize(split, to: fraction); saveLater(); notifyChange() }
 
     // MARK: Workspaces and profiles
 
     func open(_ next: Workspace) {
         guard next !== workspace else { return }
-        // Research defaults to the profile it was opened in.
         if next.context !== workspace.context { madeResearch?.cancel(); madeResearch = nil }
         workspace = next
         refreshVisibility()
@@ -337,7 +341,7 @@ import WebKit
 
     func rename(_ target: Workspace, to name: String) {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !clean.isEmpty { target.name = String(clean.prefix(60)); saveLater() }
+        if !clean.isEmpty { target.name = String(clean.prefix(60)); saveLater(); notifyChange() }
     }
 
     func delete(_ target: Workspace) {
@@ -370,6 +374,7 @@ import WebKit
         let profile = Profile(name: name)
         profiles.append(profile)
         do { try await library?.save(profile, position: profiles.count - 1) } catch { report(error) }
+        notifyChange()
         return profile
     }
 
@@ -378,15 +383,16 @@ import WebKit
         profiles[index].name = name
         let changed = profiles[index]
         Task { try? await library?.save(changed, position: index) }
+        notifyChange()
     }
 
-    /// Deletes a profile's workspaces, website data, history and pictures. The last profile stays.
     func delete(_ profile: Profile) async {
         guard profiles.count > 1 else { return }
         let owned = workspaces.filter { $0.context.profile.id == profile.id }
         if owned.count == workspaces.count { newWorkspace(named: "Home", profile: profiles.first { $0.id != profile.id }) }
         for workspace in owned { delete(workspace) }
         await flush()
+        if let ctx = contexts[profile.id] { await ctx.clearWebsiteData() }
         profiles.removeAll { $0.id == profile.id }
         contexts[profile.id] = nil
         memories[profile.id] = nil
@@ -394,20 +400,9 @@ import WebKit
         for item in downloads.items where item.record.profile == profile.id { await downloads.cancel(item); downloads.remove(item) }
         do {
             try await library?.delete(profile: profile.id)
-            // WebKit refuses while a closing page still holds the store.
-            for _ in 0..<20 {
-                if await removeStore(profile.id) { return }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            message = "Website data for \(profile.name) is still in use. Ichor will delete it the next time it starts."
+            try? await library?.finishedRemoving(store: profile.id)
         } catch { report(error) }
-    }
-
-    /// The library remembers a store until WebKit has really removed it.
-    private func removeStore(_ id: UUID) async -> Bool {
-        guard (try? await WKWebsiteDataStore.remove(forIdentifier: id)) != nil else { return false }
-        try? await library?.finishedRemoving(store: id)
-        return true
+        notifyChange()
     }
 
     // MARK: Resting
@@ -419,7 +414,6 @@ import WebKit
         return made
     }
 
-    /// Suspends one hidden tab, or says why it must stay live.
     func suspend(_ tab: Tab) async -> Set<Protection> {
         guard tab.lifecycle == .warm, tab.url != nil else { return [] }
         if tab.keptAwake { return [.kept] }
@@ -428,15 +422,14 @@ import WebKit
             let visit = web.visit
             let reasons = await web.protections()
             guard reasons.isEmpty else { return reasons }
-            // A picture is a copy of the page, so it follows the same rules as history.
             let memory = await memory(of: tab.context)
             let excluded = await memory?.isExcluded(web.url) ?? false
             if !excluded, !(await web.asksForSecrets()), let picture = await web.picture() { await previews(for: tab.context).save(picture, for: tab.id) }
             else { await previews(for: tab.context).remove([tab.id]) }
-            // The page kept running during those awaits.
             guard web.visit == visit, !web.loading, web.prompts.isEmpty, !web.hasUnsavedText else { return [.loading] }
         }
         tab.suspend(at: revision)
+        notifyChange()
         return []
     }
 
@@ -464,6 +457,7 @@ import WebKit
         for tab in workspaces.flatMap(\.tabs) where tab.lifecycle == .suspended && (pressure > .normal || now.timeIntervalSince(tab.lastActive) > 120) {
             tab.archive()
         }
+        notifyChange()
     }
 
     private func startMaintenance() {
@@ -480,7 +474,9 @@ import WebKit
                 }
                 await self.sweep()
                 if round == 0 {
-                    for store in (try? await self.library?.storesToRemove()) ?? [] { _ = await self.removeStore(store) }
+                    for store in (try? await self.library?.storesToRemove()) ?? [] {
+                        try? await self.library?.finishedRemoving(store: store)
+                    }
                     try? await self.library?.backUp()
                     for context in self.contexts.values {
                         await self.previews(for: context).prune(keeping: Set(self.workspaces.flatMap { $0.tabs.map(\.id) }))
@@ -513,7 +509,6 @@ import WebKit
         }
     }
 
-    /// Told when the user changes settings, so open private windows follow.
     @ObservationIgnored var onSettings: ((Settings) -> Void)?
 
     private func settingsChanged() {
@@ -523,7 +518,6 @@ import WebKit
         Task { try? await library.save(settings) }
     }
 
-    /// Everything that differs from what is on disk. Comparing whole values means no edit can be forgotten.
     private func changes() -> Library.Changes {
         var changes = Library.Changes()
         for (position, workspace) in workspaces.enumerated() {
@@ -549,7 +543,6 @@ import WebKit
         return changes
     }
 
-    /// Writes pending changes in order. Returns once they are committed.
     func flush() async {
         guard let library else { return }
         let previous = saving
@@ -563,7 +556,6 @@ import WebKit
                 for item in changes.tabs where !gone.contains(item.record.id) { savedTabs[item.record.id] = (item.record, item.position) }
                 if let current = changes.current { savedCurrent = current }
             } catch {
-                // Nothing was committed, so all of it is pending again.
                 let gone = Set(changes.closedTabs)
                 closing = changes.tabs.filter { gone.contains($0.record.id) } + closing
                 removedTabs = changes.removedTabs + removedTabs
@@ -576,21 +568,18 @@ import WebKit
         await task.value
     }
 
-    /// Runs before the app quits.
     func shutDown() async {
         maintenance?.cancel()
         pressureSource?.cancel()
         saveSoon?.cancel()
-        // WebKit records a scroll position up to half a second after the scroll.
-        if shown.contains(where: { $0.web != nil }) { try? await Task.sleep(for: .milliseconds(500)) }
         for tab in workspaces.flatMap(\.tabs) where tab.web != nil { tab.stateIsStale = true }
         for tab in shown { if let page = tab.web { paused(page) } }
+        for context in contexts.values { context.persistCookies() }
         await downloads.interruptAll()
         await flush()
         try? await library?.backUp()
     }
 
-    /// Ends a private window. Nothing it loaded outlives this call.
     func dispose() async {
         guard isPrivate else { return }
         maintenance?.cancel()
@@ -614,10 +603,18 @@ import WebKit
             return
         }
         selected.visit(url)
+        syncAddressFromSelected()
         saveLater()
+        notifyChange()
     }
 
-    func submit() { go(address) }
+    func submit() {
+        if let sample = Sample.allCases.first(where: { $0.address == address }), let url = sample.url {
+            open(url)
+            return
+        }
+        go(address)
+    }
 
     func go(_ text: String, inNewTab: Bool = false) {
         let target: URL?
@@ -627,7 +624,7 @@ import WebKit
         case .search(let words): target = settings.searchEngine.url(for: words)
         case .invalid: return open(nil)
         }
-        if inNewTab { newTab(target) } else if let target { open(target) } else { selected.visit(nil) }
+        if inNewTab { newTab(target) } else if let target { open(target) } else { selected.visit(nil); syncAddressFromSelected(); notifyChange() }
     }
 
     func openExternal(_ url: URL) {
@@ -638,7 +635,7 @@ import WebKit
     // MARK: Find
 
     func beginFind() {
-        guard selected.web != nil else { return }
+        guard selected.web != nil || selected.reader != nil else { return }
         isFinding = true
         finding = selected
         findRequest += 1
@@ -678,7 +675,8 @@ import WebKit
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             do {
-                let bitmap = NSBitmapImageRep(cgImage: frame.image)
+                guard let cg = frame.renderImage() else { throw Message("Couldn’t render the PNG image.") }
+                let bitmap = NSBitmapImageRep(cgImage: cg)
                 guard let png = bitmap.representation(using: .png, properties: [:]) else {
                     throw Message("Couldn’t create the PNG image.")
                 }
@@ -698,23 +696,13 @@ extension Browser: PageHost {
         newTab(url, after: tab(of: page), select: !inBackground)
     }
 
-    func page(_ page: WebPage, opensWindowWith configuration: WKWebViewConfiguration) -> WebPage? {
-        guard let opener = tab(of: page), let home = home(of: opener) else { return nil }
-        let tab = Tab(context: opener.context, window: configuration)
-        guard let made = tab.web else { return nil }
-        page.linked.append { [weak made] in made != nil }
-        made.linked.append { [weak page] in page != nil }
-        home.insert(tab, after: opener)
-        select(tab)
-        return made
-    }
-
     func pageWantsToClose(_ page: WebPage) { if let tab = tab(of: page) { close(tab) } }
 
-    func page(_ page: WebPage, started download: WKDownload) {
-        downloads.adopt(download, from: page)
-        // A tab opened only to start a download has nothing to show.
-        if let tab = tab(of: page), page.view.url == nil, page.view.backForwardList.currentItem == nil, tabs.count > 1, !tab.canGoBack { close(tab, remembered: false) }
+    func page(_ page: WebPage, startDownload url: URL, suggestedFilename: String?, expectedLength: Int64) {
+        downloads.start(url: url, from: page, context: page.context, suggestedFilename: suggestedFilename, expectedLength: expectedLength)
+        if let tab = tab(of: page), page.extracted == nil, !page.hasHistory, tabs.count > 1, !tab.canGoBack {
+            close(tab, remembered: false)
+        }
     }
 
     func pageLeft(_ page: WebPage) {
@@ -724,23 +712,37 @@ extension Browser: PageHost {
 
     func pageCommitted(_ page: WebPage) {
         began(page)
-        tab(of: page)?.stateIsStale = true
+        if let tab = tab(of: page) {
+            tab.stateIsStale = true
+            if tab === selected { syncAddressFromSelected() }
+        }
         saveLater()
+        notifyChange()
     }
 
     func pageFinished(_ page: WebPage) {
         named(page)
-        tab(of: page)?.stateIsStale = true
+        if let tab = tab(of: page) {
+            tab.stateIsStale = true
+            if tab === selected { syncAddressFromSelected() }
+        }
         saveLater()
+        notifyChange()
     }
 
     func pagePainted(_ page: WebPage) {
         guard let tab = tab(of: page) else { return }
         tab.setPreview(nil, at: tab.revision)
+        notifyChange()
     }
 
     func pageLostProcess(_ page: WebPage) {
         guard let tab = tab(of: page) else { return }
         tab.recover()
+        notifyChange()
+    }
+
+    func pageNeedsRender(_ page: WebPage) {
+        notifyChange()
     }
 }

@@ -1,7 +1,9 @@
-import Combine
+import AppKit
+import CoreGraphics
+import Foundation
+import Metal
 import Network
 import Observation
-import WebKit
 
 extension URL {
     var isWebAddress: Bool {
@@ -12,19 +14,30 @@ extension URL {
         return host.allSatisfy { $0.isLetter || $0.isNumber || ".-_".contains($0) }
     }
 
-    /// `scheme://host[:port]`, the unit of website permission.
     var origin: String? {
         guard let scheme, let host else { return nil }
         return "\(scheme)://\(host)" + (port.map { ":\($0)" } ?? "")
     }
 }
 
-/// Live web content. It exists only while its tab is active or warm.
-@MainActor @Observable final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+/// Native Bloodletter + URLSession web page rendered directly through Metal. Zero WebKit.
+@MainActor @Observable final class WebPage: NSObject {
     enum Source {
         case address(URL)
         case session(Data, URL)
-        case window(WKWebViewConfiguration)
+        case blank
+    }
+
+    struct NavEntry: Codable, Equatable, Sendable {
+        var url: URL
+        var title: String
+        var scrollY: Double
+    }
+
+    struct SavedSession: Codable, Sendable {
+        var back: [NavEntry]
+        var current: NavEntry
+        var forward: [NavEntry]
     }
 
     struct FindResult: Equatable {
@@ -34,7 +47,11 @@ extension URL {
         var found: Bool { count.map { $0 > 0 } ?? (current > 0) }
     }
 
-    /// This visit's entry in history, and how long it has been on screen.
+    struct Match: Equatable {
+        var block: String
+        var range: NSRange
+    }
+
     @MainActor final class Record {
         var id: VisitID?
         var passages: [(id: String, start: String)] = []
@@ -61,220 +78,567 @@ extension URL {
         var document: PageDocument
     }
 
-    let view: WKWebView
+    let id = UUID()
     let context: WebContext
-    /// The address of what is on screen. Only a commit or a same-document change moves it.
     private var location: URL
-    /// An address the user asked for that has not arrived. A page can never set this.
     private var pending: URL?
     private(set) var title = ""
-    private(set) var canGoBack = false
-    private(set) var canGoForward = false
+    private(set) var backStack: [NavEntry] = []
+    private(set) var forwardStack: [NavEntry] = []
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+    var hasHistory: Bool { canGoBack || canGoForward }
     private(set) var loading = false
     private(set) var progress = 0.0
     private(set) var failure: (url: URL, message: String)?
     private(set) var prompts: [PagePrompt] = []
-    /// False from the start of a load until its content has reached the screen.
     private(set) var painted = false { didSet { if painted && !oldValue { context.host?.pagePainted(self) } } }
-    /// Main frame and subframes, kept apart because only the main frame can be asked again.
-    @ObservationIgnored private var unsaved = (page: false, frames: false)
-    var hasUnsavedText: Bool { unsaved.page || unsaved.frames }
+
+    // Retained Bloodletter scene & interactive controls
+    private(set) var extracted: ExtractedWebPage?
+    private(set) var scene: BloodletterScene?
+    private(set) var layout: DocumentRenderer.Layout?
+    private(set) var pieces: [DocumentRenderer.Piece] = []
+    private(set) var pictureTextures: [UInt32: MTLTexture] = [:]
+    private(set) var unsupportedNote: String?
+    private(set) var lastLayoutWidth: Double = 0
+    private(set) var lastLayoutScale: Double = 2
+    private(set) var lastLayoutZoom: Int = 100
+
+    // Interactive form control state
+    var controlValues: [Int: String] = [:]
+    var controlChecked: [Int: Bool] = [:]
+    var controlSelectedIndex: [Int: Int] = [:]
+    var focusedControlID: Int?
+    @ObservationIgnored var activeControlField: MetalTextField?
+    private var touchedControls: Set<Int> = []
+    var hasUnsavedText: Bool {
+        for id in touchedControls {
+            guard let ctrl = extracted?.controls.first(where: { $0.id == id }) else { continue }
+            if ctrl.type == "checkbox" || ctrl.type == "radio" {
+                if (controlChecked[id] ?? ctrl.checked) != ctrl.checked { return true }
+            } else if ctrl.tag == "select" {
+                return true
+            } else {
+                let v = controlValues[id] ?? ctrl.value
+                if v != ctrl.value && !v.isEmpty { return true }
+            }
+        }
+        return false
+    }
+
+    // Scroll, find & selection state
+    var scrollY: Double = 0
+    var viewportHeight: Double = 700
     private(set) var finder: FindResult?
-    /// Set when this page opened another or was opened by one. Script can cross that link, so both stay live.
+    private(set) var findMatches: [Match] = []
+    private(set) var findIndex = -1
+    private(set) var passageHighlight: String?
+    var selection: (from: (block: Int, offset: Int), to: (block: Int, offset: Int))?
+
     @ObservationIgnored var linked: [() -> Bool] = []
     @ObservationIgnored var activeDownloads = 0
-    /// Set while an approved plan runs here. It decides every main-frame address.
     @ObservationIgnored var automationGate: AutomationGate?
     @ObservationIgnored private var arrival: Arrival?
     @ObservationIgnored var record: Record?
     @ObservationIgnored private(set) var place = (fraction: 0.0, anchor: "")
     @ObservationIgnored private(set) var visit = UUID()
     @ObservationIgnored private var source: Source?
-    @ObservationIgnored private var observations = Set<AnyCancellable>()
     @ObservationIgnored private var appPrompts = 0
-    /// Told once when this page goes away, so whatever is using it stops.
     @ObservationIgnored var automationEnded: (() -> Void)?
     @ObservationIgnored private(set) var isClosed = false
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var docRenderer: DocumentRenderer?
+    @ObservationIgnored private var pictureList: [DocumentRenderer.Picture] = []
+    @ObservationIgnored private var pendingScrollRestore: Double?
 
     var url: URL { failure?.url ?? pending ?? location }
-    var hasHistory: Bool { canGoBack || canGoForward }
+
+    static let lightColors = DocumentRenderer.Colors(
+        paper: "#FFFFFF", ink: "#111519", muted: "#586069", link: "#1A56DB", rule: "#D0D7DE",
+        codeInk: "#111519", codePaper: "#F3F5F7", mark: "#FFD9A0"
+    )
 
     init(_ source: Source, context: WebContext) {
         self.source = source
         self.context = context
-        let configuration: WKWebViewConfiguration
         switch source {
-        case .address(let url), .session(_, let url):
+        case .address(let url):
             location = url
-            configuration = context.configuration()
-        case .window(let given):
+        case .session(let data, let fallback):
+            if let saved = try? JSONDecoder().decode(SavedSession.self, from: data) {
+                location = saved.current.url
+                title = saved.current.title
+                backStack = saved.back
+                forwardStack = saved.forward
+                pendingScrollRestore = saved.current.scrollY
+            } else {
+                location = fallback
+            }
+        case .blank:
             location = URL(string: "about:blank")!
-            configuration = given
         }
-        let content = WKUserContentController()
-        configuration.userContentController = content
-        let preferences = WKPreferences()
-        preferences.isElementFullscreenEnabled = true
-        preferences.javaScriptCanOpenWindowsAutomatically = false
-        preferences.inactiveSchedulingPolicy = .suspend
-        configuration.preferences = preferences
-        view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
-        content.addUserScript(PageScript.userScript)
-        content.add(WeakHandler(self), contentWorld: PageScript.world, name: "ichor")
-        view.navigationDelegate = self
-        view.uiDelegate = self
-        view.isInspectable = true
-        view.allowsMagnification = true
-        view.allowsBackForwardNavigationGestures = true
-        view.publisher(for: \.url).sink { [weak self] url in
-            // WebKit also reports addresses that are only on their way. A page could use one to pose as another site.
-            guard let self, let url, url.isWebAddress || url.isFileURL, self.view.backForwardList.currentItem?.url == url, url.origin == self.location.origin else { return }
-            let before = self.location
-            self.location = url
-            self.pending = nil
-            // Script changed the address without loading anything.
-            if self.painted, !self.view.isLoading, before.absoluteString.prefix(while: { $0 != "#" }) != url.absoluteString.prefix(while: { $0 != "#" }) { self.moved() }
-        }.store(in: &observations)
-        view.publisher(for: \.title).sink { [weak self] in self?.title = $0 ?? "" }.store(in: &observations)
-        view.publisher(for: \.canGoBack).sink { [weak self] in self?.canGoBack = $0 }.store(in: &observations)
-        view.publisher(for: \.canGoForward).sink { [weak self] in self?.canGoForward = $0 }.store(in: &observations)
-        view.publisher(for: \.isLoading).sink { [weak self] in self?.loading = $0 }.store(in: &observations)
-        view.publisher(for: \.estimatedProgress).sink { [weak self] in self?.progress = $0 }.store(in: &observations)
-    }
-
-    // A content controller retains its handlers, which would keep every closed page alive.
-    private final class WeakHandler: NSObject, WKScriptMessageHandler {
-        weak var page: WebPage?
-        init(_ page: WebPage) { self.page = page }
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            page?.userContentController(controller, didReceive: message)
-        }
-    }
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any] else { return }
-        if message.frameInfo.isMainFrame, let place = body["place"] as? [String: Any] {
-            self.place = (min(1, max(0, place["fraction"] as? Double ?? 0)), String((place["anchor"] as? String ?? "").prefix(200)))
-        }
-        if let dirty = body["dirty"] as? Bool {
-            if message.frameInfo.isMainFrame { unsaved.page = dirty } else { unsaved.frames = dirty }
-        }
     }
 
     // MARK: Navigation
 
-    /// Loads once. Later calls do nothing, so views can call it whenever they appear.
     func start() {
         guard let source else { return }
         self.source = nil
         switch source {
-        case .address(let url): load(url)
-        case .session(let state, let url):
-            view.interactionState = state
-            if view.backForwardList.currentItem == nil { load(url) }
-        case .window: break
+        case .address(let url): load(url, pushHistory: false)
+        case .session(_, _): load(location, pushHistory: false)
+        case .blank: painted = true
         }
     }
 
-    func load(_ url: URL) {
+    func load(_ target: URL, method: String = "GET", body: Data? = nil, contentType: String? = nil, pushHistory: Bool = true) {
         guard !isClosed else { return }
         source = nil
-        pending = url
-        if url.isFileURL {
-            view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        } else {
-            view.load(URLRequest(url: url))
+        guard let scheme = target.scheme?.lowercased() else { return }
+        if let automationGate, !automationGate.permits(target) { return }
+
+        switch scheme {
+        case "http", "https": break
+        case "about":
+            if target.absoluteString == "about:blank" {
+                location = target
+                title = ""
+                extracted = nil
+                scene = nil
+                layout = nil
+                pieces = []
+                loading = false
+                painted = true
+                context.host?.pageNeedsRender(self)
+            }
+            return
+        case "file":
+            guard location.isFileURL && LocalPage.isLocal(target) else { return }
+        case "javascript", "data":
+            return
+        default:
+            guard automationGate == nil, appPrompts == 0,
+                  let app = NSWorkspace.shared.urlForApplication(toOpen: target) else { return }
+            appPrompts += 1
+            let name = FileManager.default.displayName(atPath: app.path)
+            Task {
+                if case .accept = await ask(.externalApp(name: name, url: target), origin: location.origin ?? "This page") {
+                    NSWorkspace.shared.open(target)
+                }
+            }
+            return
         }
+
+        if pushHistory && location.absoluteString != "about:blank" && location != target {
+            backStack.append(NavEntry(url: location, title: title, scrollY: scrollY))
+            forwardStack.removeAll()
+        }
+
+        loadTask?.cancel()
+        pending = target
+        failure = nil
+        loading = true
+        progress = 0.15
+        context.host?.pageNeedsRender(self)
+
+        let myVisit = UUID()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.performFetch(target, method: method, body: body, contentType: contentType, visitID: myVisit)
+        }
+    }
+
+    func stopLoading() {
+        loadTask?.cancel()
+        loadTask = nil
+        loading = false
+        pending = nil
+        progress = 0
+        context.host?.pageNeedsRender(self)
     }
 
     func back() -> Bool {
-        if let failure, let current = view.backForwardList.currentItem, current.url != failure.url {
-            location = current.url
+        if let failure, !backStack.isEmpty || location != failure.url {
             self.failure = nil
+            if let prev = backStack.popLast() {
+                forwardStack.append(NavEntry(url: failure.url, title: title, scrollY: scrollY))
+                pendingScrollRestore = prev.scrollY
+                load(prev.url, pushHistory: false)
+                return true
+            }
             return true
         }
-        return view.goBack() != nil
+        guard let prev = backStack.popLast() else { return false }
+        forwardStack.append(NavEntry(url: location, title: title, scrollY: scrollY))
+        pendingScrollRestore = prev.scrollY
+        load(prev.url, pushHistory: false)
+        return true
+    }
+
+    func forward() -> Bool {
+        guard let next = forwardStack.popLast() else { return false }
+        backStack.append(NavEntry(url: location, title: title, scrollY: scrollY))
+        pendingScrollRestore = next.scrollY
+        load(next.url, pushHistory: false)
+        return true
     }
 
     func reload() {
-        if let failure {
-            load(failure.url)
-        } else if view.reload() == nil {
-            load(url)
-        }
+        let target = failure?.url ?? location
+        pendingScrollRestore = scrollY
+        load(target, pushHistory: false)
     }
 
-    /// Opaque WebKit state: back-forward entries and scroll positions.
     var session: Data? {
-        // A page that has not started yet still owes this state to its tab.
         if case .session(let state, _) = source { return state }
-        return view.backForwardList.currentItem == nil ? nil : view.interactionState as? Data
-    }
-
-    private func moved() {
-        context.host?.pageLeft(self)
-        visit = UUID()
-        place = (0, "")
-        context.host?.pageCommitted(self)
+        guard location.absoluteString != "about:blank" else { return nil }
+        let saved = SavedSession(back: backStack, current: NavEntry(url: location, title: title, scrollY: scrollY), forward: forwardStack)
+        return try? JSONEncoder().encode(saved)
     }
 
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        loadTask?.cancel()
+        loadTask = nil
         automationEnded?()
         context.host?.pageLeft(self)
         for prompt in prompts { prompt.answer(.cancel) }
         prompts = []
-        view.stopLoading()
-        view.navigationDelegate = nil
-        view.uiDelegate = nil
-        view.configuration.userContentController.removeAllScriptMessageHandlers()
-        view.removeFromSuperview()
+        MetalContext.shared.atlas.evict(session: id)
+        if let dr = docRenderer {
+            docRenderer = nil
+            Task { await dr.close() }
+        }
     }
 
-    // MARK: Page script
+    // MARK: Native URLSession Fetch + Sandboxed Bloodletter Extraction & Layout
 
-    private func call(_ body: String, _ arguments: [String: Any] = [:]) async -> Any? {
-        try? await view.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: PageScript.world)
+    private final class FetchDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let onRedirect: @Sendable (URL) async -> Bool
+        let onAuth: @Sendable (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?)
+
+        init(onRedirect: @escaping @Sendable (URL) async -> Bool,
+             onAuth: @escaping @Sendable (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?)) {
+            self.onRedirect = onRedirect
+            self.onAuth = onAuth
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            guard let nextURL = request.url, await onRedirect(nextURL) else { return nil }
+            return request
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            await onAuth(challenge)
+        }
+    }
+
+    private func performFetch(_ target: URL, method: String, body: Data?, contentType: String?, visitID: UUID) async {
+        do {
+            var htmlBytes: Data
+            var finalURL = target
+            if target.isFileURL {
+                htmlBytes = try Data(contentsOf: target)
+                progress = 0.5
+            } else {
+                var req = URLRequest(url: target)
+                req.httpMethod = method
+                if let body {
+                    req.httpBody = body
+                    req.setValue(contentType ?? "application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                }
+                let delegate = FetchDelegate(
+                    onRedirect: { [weak self] nextURL in
+                        await MainActor.run {
+                            guard let self else { return false }
+                            if let gate = self.automationGate { return gate.permits(nextURL) }
+                            return nextURL.isWebAddress
+                        }
+                    },
+                    onAuth: { [weak self] challenge in
+                        let space = challenge.protectionSpace
+                        let methods = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
+                        guard methods.contains(space.authenticationMethod) else { return (.performDefaultHandling, nil) }
+                        let origin = "\(space.protocol ?? "https")://\(space.host):\(space.port)"
+                        let answer = await MainActor.run { [weak self] () -> Task<PagePrompt.Answer, Never> in
+                            Task { @MainActor in
+                                guard let self else { return .cancel }
+                                return await self.ask(.signIn(realm: space.realm ?? "", failed: challenge.previousFailureCount > 0), origin: origin)
+                            }
+                        }.value
+                        guard case .credentials(let user, let password) = answer else { return (.cancelAuthenticationChallenge, nil) }
+                        return (.useCredential, URLCredential(user: user, password: password, persistence: .forSession))
+                    }
+                )
+                let sess = context.makeSession(delegate: delegate)
+                defer { sess.finishTasksAndInvalidate() }
+                let (data, response) = try await sess.data(for: req)
+                try Task.checkCancellation()
+                context.persistCookies()
+
+                if let http = response as? HTTPURLResponse {
+                    finalURL = http.url ?? target
+                    let disp = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+                    let mime = (http.mimeType ?? "text/html").lowercased()
+                    let renderable = mime.contains("html") || mime.hasPrefix("text/plain") || mime.contains("xml")
+                    if disp.hasPrefix("attachment") || !renderable {
+                        pending = nil
+                        loading = false
+                        if let gate = automationGate {
+                            gate.refuse(finalURL)
+                        } else {
+                            let suggested = Downloads.filename(from: http, fallback: finalURL.lastPathComponent)
+                            context.host?.page(self, startDownload: finalURL, suggestedFilename: suggested, expectedLength: http.expectedContentLength)
+                        }
+                        context.host?.pageNeedsRender(self)
+                        return
+                    }
+                }
+                htmlBytes = data
+                progress = 0.55
+            }
+
+            try Task.checkCancellation()
+            guard !isClosed else { return }
+
+            // Commit navigation
+            context.host?.pageLeft(self)
+            visit = visitID
+            place = (0, "")
+            pending = nil
+            appPrompts = 0
+            location = finalURL
+            painted = false
+            touchedControls.removeAll()
+            controlValues.removeAll()
+            controlChecked.removeAll()
+            controlSelectedIndex.removeAll()
+            focusedControlID = nil
+            activeControlField = nil
+            finder = nil
+            findMatches = []
+            findIndex = -1
+            selection = nil
+            passageHighlight = nil
+            context.host?.pageCommitted(self)
+
+            // Parse HTML inside sandboxed BloodletterReader ('H')
+            let helperURL = Bundle.main.bundleURL.appending(path: "Contents/MacOS/BloodletterReader")
+            let fonts = try ReaderPage.fonts()
+            if let old = docRenderer {
+                docRenderer = nil
+                Task { await old.close() }
+            }
+            let dr = try DocumentRenderer(helper: helperURL, fonts: fonts)
+            docRenderer = dr
+
+            let parsed = try await dr.extractHTML(htmlBytes, baseURL: finalURL)
+            try Task.checkCancellation()
+            guard !isClosed, visit == visitID else { return }
+
+            extracted = parsed
+            title = parsed.page_title.isEmpty ? (finalURL.host ?? finalURL.lastPathComponent) : parsed.page_title
+            for ctrl in parsed.controls {
+                controlValues[ctrl.id] = ctrl.value
+                controlChecked[ctrl.id] = ctrl.checked
+                if let sel = ctrl.options.firstIndex(where: \.selected) { controlSelectedIndex[ctrl.id] = sel }
+                else if !ctrl.options.isEmpty { controlSelectedIndex[ctrl.id] = 0 }
+            }
+
+            var notes: [String] = []
+            if parsed.scripts > 0 { notes.append("\(parsed.scripts) script\(parsed.scripts == 1 ? "" : "s") not executed") }
+            for om in parsed.full_document.omitted where om.count > 0 {
+                notes.append("\(om.count) \(om.kind)")
+            }
+            unsupportedNote = notes.isEmpty ? nil : "Bloodletter native view: " + notes.joined(separator: ", ")
+
+            // Load page pictures (bounded, zero cookies)
+            let picRefs = parsed.pictures.map { Capture.Picture(src: $0.src, width: $0.width, height: $0.height) }
+            let picReader = PictureReader()
+            let pics = picRefs.isEmpty ? [] : await picReader.read(picRefs, from: self)
+            guard !isClosed, visit == visitID else { return }
+            pictureList = pics
+            pictureTextures.removeAll()
+            for p in pics {
+                if let tex = MetalContext.shared.makeTexture(rgb: p.rgb, width: p.width, height: p.height) {
+                    pictureTextures[UInt32(p.id)] = tex
+                }
+            }
+
+            try await dr.open(parsed.full_document, pictures: pics)
+            progress = 0.85
+
+            let layoutW = lastLayoutWidth > 80 ? lastLayoutWidth : 900
+            try await relayout(width: layoutW, scale: lastLayoutScale, zoom: lastLayoutZoom, force: true)
+            guard !isClosed, visit == visitID else { return }
+
+            if let restoreY = pendingScrollRestore {
+                pendingScrollRestore = nil
+                scrollY = max(0, min(restoreY, max(0, (layout?.height ?? 0) - viewportHeight)))
+            } else {
+                scrollY = 0
+            }
+
+            loading = false
+            progress = 1.0
+            painted = true
+            if let arrival { arrive(at: arrival) }
+            context.host?.pageFinished(self)
+            context.host?.pageNeedsRender(self)
+        } catch is CancellationError {
+            loading = false
+            pending = nil
+        } catch {
+            pending = nil
+            loading = false
+            progress = 0
+            let failing = (error as? URLError)?.failingURL ?? target
+            failure = (failing.isWebAddress ? failing : target, error.localizedDescription)
+            painted = true
+            context.host?.pageNeedsRender(self)
+        }
+    }
+
+    func relayout(width: Double, scale: Double, zoom: Int, force: Bool = false) async throws {
+        guard let dr = docRenderer, extracted != nil, width > 80 else { return }
+        if !force && abs(width - lastLayoutWidth) < 1 && scale == lastLayoutScale && zoom == lastLayoutZoom && scene != nil {
+            return
+        }
+        lastLayoutWidth = width
+        lastLayoutScale = scale
+        lastLayoutZoom = zoom
+        let style = DocumentRenderer.Style(
+            width: width, scale: scale, size: 16 * Double(zoom) / 100,
+            measure: max(300, width - 48), margin: 24, leading: 1.5, colors: Self.lightColors
+        )
+        do {
+            let nextLayout = try await dr.layout(style)
+            let nextScene = try await dr.gpuScene(of: nextLayout, top: 0, rows: 0)
+            let nextGeo = try await dr.geometry(of: nextLayout, top: 0, rows: nextLayout.pixelHeight)
+            layout = nextLayout
+            scene = nextScene
+            pieces = nextGeo
+            context.host?.pageNeedsRender(self)
+        } catch DocumentRenderer.Failure.superseded {
+        } catch DocumentRenderer.Failure.unsupported(let reason) {
+            failure = (location, "Bloodletter cannot render this page faithfully. \(reason)")
+            scene = nil
+            layout = nil
+            context.host?.pageNeedsRender(self)
+        }
+    }
+
+    // MARK: Scrolling, Find, Selection & Reading Position
+
+    func scrollBy(_ dy: Double) {
+        let maxY = max(0, (layout?.height ?? 0) - viewportHeight)
+        scrollY = min(max(0, scrollY + dy), maxY)
+        updatePlace()
+        context.host?.pageNeedsRender(self)
+    }
+
+    func scrollTo(_ y: Double) {
+        let maxY = max(0, (layout?.height ?? 0) - viewportHeight)
+        scrollY = min(max(0, y), maxY)
+        updatePlace()
+        context.host?.pageNeedsRender(self)
+    }
+
+    private func updatePlace() {
+        guard let layout else { return }
+        let room = max(0, layout.height - viewportHeight)
+        let frac = room > 0 ? min(1, max(0, scrollY / room)) : 0
+        let topBlock = layout.blocks.last(where: { $0.y <= scrollY + 24 }) ?? layout.blocks.first
+        let anchor: String
+        if let id = topBlock?.id, let doc = extracted?.full_document {
+            anchor = String((doc.blocksInOrder.first(where: { $0.id == id })?.ownText ?? "").prefix(160))
+        } else { anchor = "" }
+        place = (frac, anchor)
     }
 
     func find(_ text: String, step: Int = 0) async {
-        guard !text.isEmpty else { return await endFind() }
-        let reply = await call("return ichor.find(text, step)", ["text": text, "step": step])
-        if let reply = reply as? [String: Any], let count = reply["count"] as? Int {
-            finder = FindResult(count: count, current: reply["current"] as? Int ?? 0, capped: reply["capped"] as? Bool ?? false)
-        } else {
-            // PDFs and older systems have no script search. WebKit still finds text but cannot count it.
-            let options = WKFindConfiguration()
-            options.backwards = step < 0
-            let result = try? await view.find(text, configuration: options)
-            finder = FindResult(count: nil, current: result?.matchFound == true ? 1 : 0)
+        guard !text.isEmpty else { await endFind(); return }
+        guard let doc = extracted?.full_document else {
+            finder = FindResult(count: 0, current: 0)
+            return
         }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        var found: [Match] = []
+        for block in doc.blocksInOrder {
+            let ns = block.ownText as NSString
+            var from = 0
+            while from < ns.length, found.count < 5000 {
+                let r = ns.range(of: text, options: options, range: NSRange(location: from, length: ns.length - from))
+                guard r.location != NSNotFound else { break }
+                found.append(Match(block: block.id, range: r))
+                from = r.location + max(1, r.length)
+            }
+        }
+        if found != findMatches {
+            findMatches = found
+            findIndex = found.isEmpty ? -1 : (step < 0 ? found.count - 1 : 0)
+        } else if !found.isEmpty {
+            findIndex = (findIndex + step + found.count) % found.count
+        }
+        finder = FindResult(count: found.count, current: findIndex >= 0 ? findIndex + 1 : 0, capped: found.count >= 5000)
+        if findMatches.indices.contains(findIndex), let block = layout?.blocks.first(where: { $0.id == findMatches[findIndex].block }) {
+            scrollTo(max(0, block.y - viewportHeight / 3))
+        }
+        context.host?.pageNeedsRender(self)
     }
 
     func endFind() async {
         finder = nil
-        _ = await call("ichor.endFind()")
+        findMatches = []
+        findIndex = -1
+        context.host?.pageNeedsRender(self)
     }
 
     func position() async -> (fraction: Double, anchor: String) {
-        let reply = await call("return ichor.position()") as? [String: Any]
-        return (reply?["fraction"] as? Double ?? 0, reply?["anchor"] as? String ?? "")
+        updatePlace()
+        return place
     }
 
     @discardableResult
     func reveal(_ text: String, marked: Bool = true) async -> Bool {
-        await call("return ichor.reveal(text, mark)", ["text": text, "mark": marked]) as? Bool ?? false
+        guard let doc = extracted?.full_document else { return false }
+        let clean = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        for prefixLen in [clean.count, 120, 60, 30] where prefixLen <= clean.count {
+            let needle = String(clean.prefix(prefixLen))
+            if let matchBlock = doc.blocksInOrder.first(where: { $0.ownText.localizedCaseInsensitiveContains(needle) }),
+               let b = layout?.blocks.first(where: { $0.id == matchBlock.id }) {
+                scrollTo(max(0, b.y - viewportHeight / 3))
+                if marked {
+                    passageHighlight = matchBlock.id
+                    let target = matchBlock.id
+                    Task {
+                        try? await Task.sleep(for: .seconds(4))
+                        if self.passageHighlight == target {
+                            self.passageHighlight = nil
+                            self.context.host?.pageNeedsRender(self)
+                        }
+                    }
+                }
+                context.host?.pageNeedsRender(self)
+                return true
+            }
+        }
+        return false
     }
 
-    /// Goes to a place in the page once it has been drawn.
     func arrive(at place: Arrival) {
         guard painted, !loading else { arrival = place; return }
         arrival = nil
         Task {
             switch place {
-            case .passage(let text): await reveal(text)
+            case .passage(let text): _ = await reveal(text)
             case .position(let fraction, let anchor):
                 let found = anchor.isEmpty ? false : await reveal(anchor, marked: false)
                 if !found { await scroll(to: fraction) }
@@ -282,10 +646,14 @@ extension URL {
         }
     }
 
-    /// Waits for the page to finish loading.
+    func scroll(to fraction: Double) async {
+        let room = max(0, (layout?.height ?? 0) - viewportHeight)
+        scrollTo(fraction * room)
+    }
+
     func settle() async throws {
         let deadline = ContinuousClock.now + .seconds(20)
-        while loading || view.url == nil {
+        while loading {
             if let failure { throw Message(failure.message) }
             guard ContinuousClock.now < deadline else { throw Message("This page is still loading.") }
             try await Task.sleep(for: .milliseconds(20))
@@ -293,39 +661,95 @@ extension URL {
         if let failure { throw Message(failure.message) }
     }
 
-    func scroll(to fraction: Double) async {
-        _ = await call("scrollTo({ top: fraction * (document.scrollingElement.scrollHeight - innerHeight), behavior: 'instant' })", ["fraction": fraction])
-    }
-
-    private struct RawCapture: Decodable {
-        var readable: Bool, sensitive: Bool, pictures: [Capture.Picture], document: PageDocument
-    }
-
     func capture() async throws -> Capture {
-        guard let json = await call("return ichor.capture()") as? String else {
-            throw Message("This page has no readable content.")
-        }
-        return try await Task.detached(priority: .utility) {
-            guard json.utf8.count <= PageDocument.Limits().bytes * 2,
-                  let raw = try? JSONDecoder().decode(RawCapture.self, from: Data(json.utf8))
-            else { throw Message("This page is too large to read as a document.") }
-            return Capture(readable: raw.readable, sensitive: raw.sensitive, pictures: raw.pictures,
-                           document: try PageDocument.validated(raw.document))
-        }.value
+        guard let extracted else { throw Message("This page has no readable content.") }
+        let validated = try PageDocument.validated(extracted.document)
+        let pics = extracted.pictures.map { Capture.Picture(src: $0.src, width: $0.width, height: $0.height) }
+        return Capture(readable: extracted.readable, sensitive: extracted.sensitive, pictures: pics, document: validated)
     }
 
-    // MARK: Resources
+    // MARK: Interactive Controls & Forms
 
-    /// Resident memory of this page's own process, when WebKit exposes it. Recency alone decides otherwise.
-    var bytes: Int {
-        guard view.responds(to: NSSelectorFromString("_webProcessIdentifier")),
-              let pid = view.value(forKey: "_webProcessIdentifier") as? Int32, pid > 0 else { return 0 }
-        var info = rusage_info_v4()
-        let result = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    func activateLink(_ href: URL, inNewTab: Bool = false, inBackground: Bool = false, download: Bool = false) {
+        if download {
+            if automationGate == nil {
+                context.host?.page(self, startDownload: href, suggestedFilename: href.lastPathComponent, expectedLength: 0)
+            }
+            return
         }
-        return result == 0 ? Int(info.ri_phys_footprint) : 0
+        if inNewTab {
+            context.host?.page(self, opens: href, inBackground: inBackground)
+            return
+        }
+        load(href)
     }
+
+    func updateControlValue(_ id: Int, value: String) {
+        controlValues[id] = value
+        touchedControls.insert(id)
+        context.host?.pageNeedsRender(self)
+    }
+
+    func toggleControlCheck(_ id: Int) {
+        let cur = controlChecked[id] ?? extracted?.controls.first(where: { $0.id == id })?.checked ?? false
+        controlChecked[id] = !cur
+        touchedControls.insert(id)
+        context.host?.pageNeedsRender(self)
+    }
+
+    func selectControlOption(_ id: Int, index: Int) {
+        controlSelectedIndex[id] = index
+        touchedControls.insert(id)
+        context.host?.pageNeedsRender(self)
+    }
+
+    func submitForm(_ formIndex: Int, submitControl: ExtractedWebPage.Control? = nil) throws {
+        guard let extracted, extracted.forms.indices.contains(formIndex) else { return }
+        let form = extracted.forms[formIndex]
+        let fields = extracted.controls.filter { $0.form == formIndex }
+
+        if !form.novalidate {
+            for f in fields where f.required && f.visible && !f.disabled {
+                let v = controlValues[f.id] ?? f.value
+                if v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    throw Refusal("The form still needs something the page requires.")
+                }
+            }
+        }
+
+        var pairs: [(String, String)] = []
+        for f in fields where !f.name.isEmpty && !f.disabled {
+            if f.type == "checkbox" || f.type == "radio" {
+                if controlChecked[f.id] ?? f.checked { pairs.append((f.name, f.value.isEmpty ? "on" : f.value)) }
+            } else if f.tag == "select" {
+                let idx = controlSelectedIndex[f.id] ?? 0
+                if f.options.indices.contains(idx) { pairs.append((f.name, f.options[idx].value)) }
+            } else if f.isField || f.type == "hidden" {
+                pairs.append((f.name, controlValues[f.id] ?? f.value))
+            }
+        }
+        if let sub = submitControl, !sub.name.isEmpty {
+            pairs.append((sub.name, sub.value))
+        }
+
+        guard let actionURL = URL(string: form.action) else { throw Message("Invalid form action URL.") }
+        touchedControls.removeAll()
+        if form.method == "POST" {
+            var comps = URLComponents()
+            comps.queryItems = pairs.map { URLQueryItem(name: $0.0, value: $0.1) }
+            let body = Data((comps.percentEncodedQuery ?? "").utf8)
+            load(actionURL, method: "POST", body: body, contentType: "application/x-www-form-urlencoded")
+        } else {
+            var comps = URLComponents(url: actionURL, resolvingAgainstBaseURL: true)
+            comps?.queryItems = pairs.map { URLQueryItem(name: $0.0, value: $0.1) }
+            guard let target = comps?.url else { return }
+            load(target)
+        }
+    }
+
+    // MARK: Resources & Previews
+
+    var bytes: Int { 0 }
 
     func protections() async -> Set<Protection> {
         var reasons = Set<Protection>()
@@ -333,243 +757,45 @@ extension URL {
         if automationGate != nil { reasons.insert(.automating) }
         if !prompts.isEmpty { reasons.insert(.prompting) }
         if activeDownloads > 0 { reasons.insert(.downloading) }
-        if view.cameraCaptureState != .none || view.microphoneCaptureState != .none { reasons.insert(.capturing) }
         linked.removeAll { !$0() }
         if !linked.isEmpty { reasons.insert(.linked) }
-        // Script may have cleared a field since the last report, as chat boxes do after sending.
-        unsaved.page = await call("return ichor.dirty()") as? Bool ?? unsaved.page
         if hasUnsavedText { reasons.insert(.editing) }
-        if await view.requestMediaPlaybackState() == .playing { reasons.insert(.playing) }
         return reasons
     }
 
-    /// Asks for a password, card or one-time code right now.
-    func asksForSecrets() async -> Bool { await call("return ichor.sensitive()") as? Bool ?? true }
+    func asksForSecrets() async -> Bool {
+        extracted?.sensitive ?? false
+    }
 
+    /// Renders a tab preview snapshot directly through Metal offscreen rendering (zero WebKit!).
     func picture() async -> CGImage? {
-        guard view.bounds.width > 0, failure == nil else { return nil }
-        let configuration = WKSnapshotConfiguration()
-        configuration.afterScreenUpdates = false
-        configuration.snapshotWidth = NSNumber(value: min(1400, view.bounds.width))
-        return try? await view.takeSnapshot(configuration: configuration).cgImage(forProposedRect: nil, context: nil, hints: nil)
+        guard let scene, failure == nil else { return nil }
+        let w = min(1400, scene.pixelWidth)
+        let h = min(900, scene.pixelHeight)
+        guard w > 0, h > 0 else { return nil }
+        let layer = RetainedLayer(clipRect: CGRect(x: 0, y: 0, width: Double(w), height: Double(h)), scale: 1.0)
+        scene.populate(layer: layer, session: id, originPx: .zero, scrollYPx: Int(scrollY * lastLayoutScale),
+                       viewportHeightPx: h, pictures: pictureTextures)
+        return MetalRenderer().renderOffscreen(layers: [layer], width: w, height: h, clearColor: RGBA(hex: scene.paperRGB))
     }
 
     // MARK: Prompts
 
-    private func ask(_ kind: PagePrompt.Kind, origin: String) async -> PagePrompt.Answer {
-        await withCheckedContinuation { continuation in
-            prompts.append(PagePrompt(kind, origin: origin) { continuation.resume(returning: $0) })
+    func ask(_ kind: PagePrompt.Kind, origin: String) async -> PagePrompt.Answer {
+        context.host?.pageNeedsRender(self)
+        return await withCheckedContinuation { continuation in
+            prompts.append(PagePrompt(kind, origin: origin) { [weak self] answer in
+                continuation.resume(returning: answer)
+                self?.context.host?.pageNeedsRender(self!)
+            })
+            context.host?.pageNeedsRender(self)
         }
     }
 
     func answer(_ prompt: PagePrompt, _ answer: PagePrompt.Answer) {
         prompts.removeAll { $0 === prompt }
         prompt.answer(answer)
-    }
-
-    private func name(_ origin: WKSecurityOrigin) -> String {
-        origin.host.isEmpty ? "This page" : "\(origin.protocol)://\(origin.host)" + (origin.port == 0 ? "" : ":\(origin.port)")
-    }
-
-    private func decide(_ permissions: [SitePermission], origin: WKSecurityOrigin, frame: WKFrameInfo) async -> WKPermissionDecision {
-        let site = name(origin)
-        // An embedded site asks every time. Remembering it here would grant it on every page that embeds it.
-        let embedded = !frame.isMainFrame && site != view.url?.origin
-        if !embedded {
-            let known = permissions.map { context.answer(site, $0) }
-            if known.contains(.deny) { return .deny }
-            if known.allSatisfy({ $0 == .allow }) { return .grant }
-        }
-        switch await ask(.permission(permissions), origin: embedded ? "\(site), embedded in \(view.url?.host ?? "this page")," : site) {
-        case .accept: return .grant
-        case .remember(let answer):
-            if !embedded { for permission in permissions { context.remember(answer, for: site, permission) } }
-            return answer == .allow ? .grant : .deny
-        default: return .deny
-        }
-    }
-
-    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
-        _ = await ask(.alert(message), origin: name(frame.securityOrigin))
-    }
-
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        if case .accept = await ask(.confirm(message), origin: name(frame.securityOrigin)) { return true }
-        return false
-    }
-
-    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
-                 initiatedByFrame frame: WKFrameInfo) async -> String? {
-        if case .text(let text) = await ask(.text(prompt, initial: defaultText ?? ""), origin: name(frame.securityOrigin)) { return text }
-        return nil
-    }
-
-    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
-                 type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        let wanted: [SitePermission] = switch type {
-        case .camera: [.camera]
-        case .microphone: [.microphone]
-        default: [.camera, .microphone]
-        }
-        Task { decisionHandler(await decide(wanted, origin: origin, frame: frame)) }
-    }
-
-    @available(macOS 27.0, *)
-    func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
-                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        Task { decisionHandler(await decide([.location], origin: origin, frame: frame)) }
-    }
-
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
-        guard let window = view.window else { return nil }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.canChooseFiles = true
-        panel.message = "Choose what to share with \(name(frame.securityOrigin))."
-        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
-    }
-
-    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        let space = challenge.protectionSpace
-        let methods = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
-        // Certificates always get the system's verdict.
-        guard methods.contains(space.authenticationMethod) else { return (.performDefaultHandling, nil) }
-        let origin = "\(space.protocol ?? "https")://\(space.host):\(space.port)"
-        let answer = await ask(.signIn(realm: space.realm ?? "", failed: challenge.previousFailureCount > 0), origin: origin)
-        guard case .credentials(let user, let password) = answer else { return (.cancelAuthenticationChallenge, nil) }
-        return (.useCredential, URLCredential(user: user, password: password, persistence: .forSession))
-    }
-
-    // MARK: Policy
-
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .cancel }
-        if action.shouldPerformDownload { return automationGate == nil ? .download : .cancel }
-        if action.targetFrame?.isMainFrame == false {
-            return url.isWebAddress || ["about", "blob", "data"].contains(scheme) ? .allow : .cancel
-        }
-        if let automationGate, !automationGate.permits(url) { return .cancel }
-        let clicked = action.navigationType == .linkActivated
-        if url.isWebAddress {
-            if clicked && action.modifierFlags.contains(.option) { return .download }
-            if clicked && (action.modifierFlags.contains(.command) || action.buttonNumber == 2) {
-                context.host?.page(self, opens: url, inBackground: !action.modifierFlags.contains(.shift))
-                return .cancel
-            }
-            applyPopupPolicy(for: url)
-            return .allow
-        }
-        switch scheme {
-        case "about": return .allow
-        case "blob": return action.sourceFrame.securityOrigin.host.isEmpty ? .cancel : .allow
-        // Web pages can never open local files. A local page may link to another.
-        case "file": return location.isFileURL && LocalPage.isLocal(url) ? .allow : .cancel
-        case "data", "javascript": return .cancel
-        default:
-            // Without a click a page may ask once, as meeting links do.
-            guard automationGate == nil, clicked || appPrompts == 0, let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return .cancel }
-            appPrompts += 1
-            let name = FileManager.default.displayName(atPath: app.path)
-            if case .accept = await ask(.externalApp(name: name, url: url), origin: view.url?.origin ?? "This page") {
-                NSWorkspace.shared.open(url)
-            }
-            return .cancel
-        }
-    }
-
-    // WebKit allows windows only from a click or key press, unless the user trusted this site with more.
-    private func applyPopupPolicy(for url: URL) {
-        view.configuration.preferences.javaScriptCanOpenWindowsAutomatically =
-            url.origin.map { context.answer($0, .popups) == .allow } ?? false
-    }
-
-    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        let attached = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") == true
-        guard attached || !response.canShowMIMEType else { return .allow }
-        // A plan has no step that saves files.
-        if let automationGate { automationGate.refuse(response.response.url); return .cancel }
-        return .download
-    }
-
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        context.host?.page(self, started: download)
-    }
-
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        context.host?.page(self, started: download)
-    }
-
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
-                 windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let automationGate {
-            _ = automationGate.permits(action.request.url)
-            return nil
-        }
-        if let url = action.request.url, let scheme = url.scheme, !scheme.isEmpty, !url.isWebAddress, !["about", "blob"].contains(scheme) { return nil }
-        if action.navigationType == .linkActivated, action.modifierFlags.contains(.command), let url = action.request.url, url.isWebAddress {
-            context.host?.page(self, opens: url, inBackground: !action.modifierFlags.contains(.shift))
-            return nil
-        }
-        return context.host?.page(self, opensWindowWith: configuration)?.view
-    }
-
-    func webViewDidClose(_ webView: WKWebView) { context.host?.pageWantsToClose(self) }
-
-    // MARK: Progress
-
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        failure = nil
-    }
-
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        context.host?.pageLeft(self)
-        visit = UUID()
-        place = (0, "")
-        pending = nil
-        appPrompts = 0
-        if let shown = view.url { location = shown }
-        painted = false
-        unsaved = (false, false)
-        finder = nil
-        context.host?.pageCommitted(self)
-        let current = visit
-        Task {
-            // A page that never finishes loading still has something to show.
-            try? await Task.sleep(for: .seconds(2))
-            if current == visit { painted = true }
-        }
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        let current = visit
-        Task {
-            _ = await call("await new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 300) })")
-            guard current == visit else { return }
-            painted = true
-            if let arrival { arrive(at: arrival) }
-        }
-        context.host?.pageFinished(self)
-    }
-
-    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        webView(view, didFail: navigation, withError: error)
-    }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        let code = error as NSError
-        pending = nil
-        guard (error as? URLError)?.code != .cancelled else { return }
-        // The load became a download, or a plug-in such as the PDF viewer took it over.
-        if code.domain == "WebKitErrorDomain" && [102, 204].contains(code.code) { return }
-        let target = (error as? URLError)?.failingURL ?? location
-        failure = (target.isWebAddress ? target : location, error.localizedDescription)
-        painted = true
-    }
-
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        unsaved = (false, false)
-        context.host?.pageLostProcess(self)
+        context.host?.pageNeedsRender(self)
     }
 
     func stayDown() { failure = (location, "This page stopped working twice in a row.") }
