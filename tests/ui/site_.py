@@ -20,8 +20,7 @@ PAGES = {
     "/frame": '<title>Frame</title><iframe src="/two" width=300 height=200></iframe>',
     "/file": '<title>File</title><a id=d href="/slow.bin">Slow</a> <a id=e href="/evil">Evil</a> <a id=q href="/quick.txt">Quick</a> <a id=m href="mailto:a@example.org">Mail</a> <a id=l href="file:///etc/hosts">Local</a>',
     "/form": '<title>Form</title><form><input name=user autocomplete=username><input name=pw type=password autocomplete=current-password><button>Go</button></form>',
-    "/media": '<title>Media</title><audio id=a loop src="/tone.wav"></audio><button onclick="a.play().then(()=>document.title=\'Playing\')">Play</button>',
-    "/storage": '<title>Storage</title><script>const was=localStorage.mark||"empty";localStorage.mark="set";document.title="Storage "+was+" "+(document.cookie||"nocookie");document.cookie="who=me; max-age=86400"</script>',
+    "/media": '<title>Media</title><audio id=a loop src="/tone.wav"></audio><button>Play</button>',
 }
 PARAGRAPHS = ["A database can answer a range query without reading the whole table when an index keeps its keys in order.",
     "Every insert must also update each index, so a table with nine indexes writes ten structures for one row.",
@@ -69,7 +68,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path, _, query = self.path.partition("?")
         self.server.hits.append(self.path)
-        if path in self.server.pages:
+        if path == "/storage":
+            cookie = self.headers.get("Cookie", "")
+            if "who=me" in cookie:
+                self.send(b"<title>Storage set who=me</title><p>Cookie active</p>")
+            else:
+                self.send(b"<title>Storage empty nocookie</title><p>No cookie</p>", Set_Cookie="who=me; Max-Age=86400; Path=/")
+        elif path in self.server.pages:
             self.send(self.server.pages[path].encode())
         elif path == "/slow.bin":
             self.slow()

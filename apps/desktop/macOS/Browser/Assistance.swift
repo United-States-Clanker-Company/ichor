@@ -1,5 +1,4 @@
 import Foundation
-import WebKit
 
 /// Keeps the activity history. A private window's history stays in memory and goes with it.
 @MainActor final class ActivityHistory: ActivityLog {
@@ -21,9 +20,10 @@ import WebKit
     }
 }
 
-/// Lets an approved plan use one page. The page itself enforces the gate, so redirects and scripts meet it too.
+/// Lets an approved plan drive one native Bloodletter `WebPage`. Zero WebKit, zero injected JS.
 extension WebPage: AutomationHost {
-    var automationView: WKWebView { view }
+    var automationURL: URL? { url }
+    var automationExtracted: ExtractedWebPage? { extracted }
 
     func automationOpen(_ url: URL) async throws {
         guard !isClosed else { throw CancellationError() }
@@ -32,11 +32,52 @@ extension WebPage: AutomationHost {
     }
 
     func automationSettle() async throws {
-        // A click reports its navigation in the next turn.
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(30))
         while loading && !isClosed { try await Task.sleep(for: .milliseconds(10)) }
         if isClosed { throw CancellationError() }
         if let failure { throw Message(failure.message) }
+    }
+
+    func automationScroll(_ pages: Int) async throws {
+        scrollBy(Double(pages) * max(300, viewportHeight) * 0.9)
+    }
+
+    func automationControlValue(_ id: Int) -> String {
+        controlValues[id] ?? extracted?.controls.first(where: { $0.id == id })?.value ?? ""
+    }
+
+    func automationControlChecked(_ id: Int) -> Bool {
+        controlChecked[id] ?? extracted?.controls.first(where: { $0.id == id })?.checked ?? false
+    }
+
+    func automationControlSelectedIndex(_ id: Int) -> Int {
+        controlSelectedIndex[id] ?? 0
+    }
+
+    func automationFill(_ id: Int, value: String) throws {
+        updateControlValue(id, value: value)
+    }
+
+    func automationSelect(_ id: Int, optionIndex: Int) throws {
+        selectControlOption(id, index: optionIndex)
+    }
+
+    func automationClick(_ control: ExtractedWebPage.Control) async throws {
+        if control.tag == "a", let dest = URL(string: control.href) {
+            load(dest)
+            try await automationSettle()
+        } else if control.type == "checkbox" || control.type == "radio" {
+            toggleControlCheck(control.id)
+        } else if control.form >= 0 && (control.type == "submit" || control.tag == "button") {
+            try submitForm(control.form, submitControl: control)
+            try await automationSettle()
+        }
+    }
+
+    func automationSubmit(_ control: ExtractedWebPage.Control) async throws {
+        guard control.form >= 0 else { throw Refusal("“\(control.label)” does not submit a form.") }
+        try submitForm(control.form, submitControl: control)
+        try await automationSettle()
     }
 
     func automationDocument() async throws -> PageDocument { try await capture().document }
@@ -64,17 +105,15 @@ extension Browser {
         return made
     }
 
-    /// The visible page, or a blank one in a new tab, so the user always sees what a plan does.
     private var automationPage: (any AutomationHost)? {
         if let page = selected.web { return page }
-        let tab = Tab(context: workspace.context, window: workspace.context.configuration())
+        let tab = Tab(context: workspace.context, blankPage: true)
         insert(tab)
         return tab.web
     }
 
     private var offers: [ContextOffer] { openOffers + savedOffers }
 
-    /// Saved versions, so two of the same page can be compared. Read when the panel opens.
     func refreshSavedOffers() async {
         var found: [ContextOffer] = []
         for profile in profiles where !isPrivate {
@@ -107,7 +146,8 @@ extension Browser {
         return try await document(of: tab)
     }
 
-    /// Reads a tab as it is now, waking it when it rests.
+    /// Reads a tab as a `PageDocument`. Local HTML files are parsed inside sandboxed
+    /// `BloodletterReader` ('H') with zero network access and zero WebKit.
     func document(of tab: Tab) async throws -> PageDocument {
         if let page = tab.web, page.failure == nil {
             try await page.settle()
@@ -115,20 +155,11 @@ extension Browser {
         }
         if tab.isResting { return try await wakeInBackground(tab).capture().document }
         guard let url = tab.url, url.isFileURL else { throw Message("This tab has no page to read.") }
-        // Bloodletter drew this file. WebKit reads its structure, with its scripts off and the network closed to it.
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let reader = WebPage(.window(configuration), context: WebContext(profile: Profile(name: "Local file"), library: nil))
-        defer { reader.close() }
-        let rules = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ichor-local-only",
-            encodedContentRuleList: #"[{"trigger":{"url-filter":"^(https?|wss?|ftp):"},"action":{"type":"block"}}]"#)
-        guard let rules else { throw Message("This file could not be opened safely.") }
-        reader.view.configuration.userContentController.add(rules)
-        reader.start()
-        reader.load(url)
-        try await reader.settle()
-        return try await reader.capture().document
+        let bytes = try Data(contentsOf: url)
+        let dr = try DocumentRenderer(helper: ReaderPage.helperURL, fonts: try ReaderPage.fonts())
+        defer { Task { await dr.close() } }
+        let parsed = try await dr.extractHTML(bytes, baseURL: url)
+        return try PageDocument.validated(parsed.document)
     }
 
     private func open(_ target: CitationTarget) {

@@ -158,6 +158,41 @@ actor DocumentRenderer {
         return layout
     }
 
+    /// Emits a validated binary retained GPU scene (`BLSC` v1) for `[top, top + rows)` (or the
+    /// entire document when `rows == 0`) with delta 8-bit glyph masks for direct Metal drawing.
+    func gpuScene(of layout: Layout, top: Int = 0, rows: Int = 0) async throws -> BloodletterScene {
+        guard layout == current else { throw Failure.superseded }
+        let first = rows == 0 ? 0 : min(max(0, top), layout.pixelHeight - 1)
+        let count = rows == 0 ? 0 : min(max(1, rows), layout.pixelHeight - first)
+        var payload = Data()
+        payload.append(big: first)
+        payload.append(big: count)
+        let reply = try await ask("S", payload, expecting: "S", limit: 64 << 20)
+        do {
+            return try BloodletterScene.decode(reply)
+        } catch {
+            throw helper.reject("It returned an invalid GPU scene: \(error.localizedDescription)")
+        }
+    }
+
+    /// Parses untrusted UTF-8 HTML bytes inside the sandboxed helper into cleaned + full
+    /// `PageDocument`s, pictures, forms and interactive controls.
+    func extractHTML(_ html: Data, baseURL: URL) async throws -> ExtractedWebPage {
+        let urlBytes = Data(baseURL.absoluteString.utf8)
+        guard urlBytes.count <= 4096, html.count <= 4 << 20 else {
+            throw Failure.unsupported("Page exceeds the 4 MiB HTML limit.")
+        }
+        var payload = Data(capacity: 4 + urlBytes.count + html.count)
+        payload.append(big: urlBytes.count)
+        payload.append(urlBytes)
+        payload.append(html)
+        let reply = try await ask("H", payload, expecting: "H", limit: 32 << 20)
+        guard let decoded = try? JSONDecoder().decode(ExtractedWebPage.self, from: reply) else {
+            throw helper.reject("It returned invalid extracted HTML.")
+        }
+        return decoded
+    }
+
     /// Draws `rows` device rows from `top`. Both are clipped to the page.
     func band(of layout: Layout, top: Int, rows: Int) async throws -> CGImage {
         let (range, count) = try span(layout, top, rows)

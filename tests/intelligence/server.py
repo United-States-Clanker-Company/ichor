@@ -147,6 +147,8 @@ def main(work, pictures):
         server.other, server.hits, server.lock = other, [], Lock()
     # Tests get no inherited variables, so a real key in the shell cannot reach them.
     env = {"PATH": os.defpath, "HOME": os.environ["HOME"], "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
+    if "ICHOR_APP_BUNDLE" in os.environ:
+        env["ICHOR_APP_BUNDLE"] = os.environ["ICHOR_APP_BUNDLE"]
     common = [str(work / "helper"), f"http://127.0.0.1:{provider.server_port}", first.origin, second.origin]
     parts = [["context"], ["automation"]] + ([["pictures", pictures]] if pictures else [])
     # Pictures share the mock provider, so they wait for the other parts.

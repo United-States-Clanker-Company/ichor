@@ -1,0 +1,24 @@
+namespace bloodletter
+
+test "web HTML extractor produces validated PageDocument and interactive controls" {
+    let html = "<title>A Study of Rivers | Site</title><meta property=\"og:site_name\" content=\"River Notes\"><meta name=\"author\" content=\"A. Writer\"><nav><p>Navigation words long enough</p></nav><article><h1>A Study of Rivers</h1><p>Rivers <em>carry</em> silt and <a href=\"/delta\">form deltas</a>.</p><p hidden>Hidden words</p><form action=\"/submit\" method=\"post\"><label>Email <input name=\"email\" required></label><input type=\"password\" name=\"pw\"><button>Send</button></form></article><footer>Footer words</footer>"
+    let json = extract_web_page("https://rivers.test/study", html)?
+    let s = std.text.from_utf8_lossy(json)
+    let split = std.bytes.find(s, 0, s.len(), "\"full_document\":")
+    assert split < s.len()
+    let reader_part = s[..split]
+    assert std.bytes.find(reader_part, 0, reader_part.len(), "A Study of Rivers") < reader_part.len()
+    assert std.bytes.find(reader_part, 0, reader_part.len(), "https://rivers.test/delta") < reader_part.len()
+    assert std.bytes.find(reader_part, 0, reader_part.len(), "\"sensitive\":true") < reader_part.len()
+    assert std.bytes.find(s, 0, s.len(), "Hidden words") == s.len()
+    assert std.bytes.find(reader_part, 0, reader_part.len(), "Navigation words") == reader_part.len()
+    assert std.bytes.find(reader_part, 0, reader_part.len(), "Footer words") == reader_part.len()
+    assert std.bytes.find(s, 0, s.len(), "https://rivers.test/submit") < s.len()
+}
+
+test "web HTML extractor handles multibyte UTF-8 CJK tags without boundary traps" {
+    let html = "<title>漢字</title><article><h1>漢字の歴史はとても長い物語であり、千年以上続いている</h1><p>漢字は中国で生まれ、東アジアの多くの国で使われてきた文字である。</p></article>"
+    let json = extract_web_page("https://example.test/cjk", html)?
+    let s = std.text.from_utf8_lossy(json)
+    assert std.bytes.find(s, 0, s.len(), "\"page_title\":\"漢字\"") < s.len()
+}

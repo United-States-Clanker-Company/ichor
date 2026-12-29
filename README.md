@@ -60,7 +60,6 @@ The disk image contains `Ichor.app` and a shortcut to Applications. The default 
 | Find in page, next, previous | ⌘F, ↩, ⇧↩ |
 | History, downloads | ⌘Y, ⌥⌘L |
 | Collapse the tab list | ⌃⌘S |
-| Show ChatGPT | ⇧⌘G |
 
 Every command appears in the menus and the palette. Change any shortcut in **Settings ▸ Shortcuts**. Ichor’s own shortcuts win over a page’s.
 
@@ -73,10 +72,6 @@ macOS does not fill passwords or offer passkeys on web pages in this build. In a
 ### Local pages
 
 Bloodletter draws local HTML files that fit its [small fixture language](#fixture-language), up to 64 KiB. If it cannot draw one, choose **Open With WebKit**. PNG export works on pages Bloodletter drew.
-
-### ChatGPT sidebar
-
-The sidebar is an ordinary ChatGPT session in its own WebKit view. It receives nothing from your pages.
 
 ## Privacy
 

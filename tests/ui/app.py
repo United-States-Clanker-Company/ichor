@@ -27,10 +27,10 @@ def build(folder, extra=(), optimize="-Onone", hook="Driver.start { delegate.act
     plist.write_bytes(plistlib.dumps(info))
     sources = [p for p in (ROOT / "apps/desktop/macOS").rglob("*.swift") if p.name != "Ichor.swift"]
     main = (ROOT / "apps/desktop/macOS/Ichor.swift").read_text()
-    marker = ".onOpenURL {"
+    marker = "app.run()"
     if main.count(marker) != 1:
-        raise RuntimeError("Cannot attach the driver to Ichor's window")
-    (folder / "Ichor.swift").write_text(main.replace(marker, f".task {{ {hook} }}\n                {marker}"))
+        raise RuntimeError("Cannot attach the driver to Ichor's main entry point")
+    (folder / "Ichor.swift").write_text(main.replace(marker, f"AppDelegate.onDidFinishLaunching = {{ delegate in {hook} }}\n        {marker}"))
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", TARGET, optimize, "-wmo", "-num-threads", "4",
                     *sources, folder / "Ichor.swift", ROOT / "tests/ui/Focus.swift", ROOT / "tests/ui/Driver.swift", *extra, "-o", bundle / "Contents/MacOS/Ichor"], check=True)
     subprocess.run(["codesign", "-f", "--options", "runtime", "--entitlements", ROOT / "apps/desktop/macOS/Ichor.entitlements", "-s", "-", bundle], check=True, capture_output=True)

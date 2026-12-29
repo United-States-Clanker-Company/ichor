@@ -1,5 +1,5 @@
-import Foundation
 import CoreGraphics
+import Foundation
 
 struct LocalPage: Sendable {
     let url: URL
@@ -29,8 +29,21 @@ struct Message: LocalizedError {
     init(_ text: String) { errorDescription = text }
 }
 
+/// Retained Bloodletter scene for a local HTML fixture rendered directly on Metal.
 struct Frame: Identifiable {
     let id = UUID()
     let page: LocalPage
-    let image: CGImage
+    let scene: BloodletterScene
+
+    var width: Int { scene.pixelWidth }
+    var height: Int { scene.pixelHeight }
+
+    @MainActor func renderImage() -> CGImage? {
+        let renderer = MetalRenderer()
+        let layer = RetainedLayer(clipRect: CGRect(x: 0, y: 0, width: Double(width), height: Double(height)), scale: 1.0)
+        scene.populate(layer: layer, session: id, originPx: .zero, scrollYPx: 0, viewportHeightPx: height, pictures: [:])
+        let image = renderer.renderOffscreen(layers: [layer], width: width, height: height, clearColor: RGBA(hex: scene.paperRGB))
+        MetalContext.shared.atlas.evict(session: id)
+        return image
+    }
 }

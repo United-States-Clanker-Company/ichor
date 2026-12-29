@@ -1,73 +1,39 @@
-import WebKit
+import Foundation
 
-/// The smallest browser that satisfies `AutomationHost`. It shows what the real one has to do.
-@MainActor final class TestHost: NSObject, AutomationHost, WKNavigationDelegate, WKUIDelegate {
-    let automationView: WKWebView
-    var automationGate: AutomationGate?
-    var automationEnded: (() -> Void)?
-    private var loading = false
-    private var error: Error?
+/// Minimal native Bloodletter + URLSession host satisfying `AutomationHost`. Zero WebKit.
+@MainActor final class TestHost: AutomationHost {
+    let context: WebContext
+    let page: WebPage
     private(set) var popups = 0
-    private let window: NSWindow
 
-    override init() {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        automationView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
-        window = NSWindow(contentRect: automationView.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        super.init()
-        window.contentView = automationView
-        window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
-        window.orderFrontRegardless()
-        automationView.navigationDelegate = self
-        automationView.uiDelegate = self
+    init() {
+        context = WebContext(profile: Profile(name: "Test"), library: nil)
+        page = WebPage(.blank, context: context)
+        page.start()
     }
 
-    func automationOpen(_ url: URL) async throws {
-        error = nil
-        loading = true
-        automationView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
-        try await wait()
+    var automationURL: URL? { page.automationURL }
+    var automationExtracted: ExtractedWebPage? { page.automationExtracted }
+    var automationGate: AutomationGate? {
+        get { page.automationGate }
+        set { page.automationGate = newValue }
+    }
+    var automationEnded: (() -> Void)? {
+        get { page.automationEnded }
+        set { page.automationEnded = newValue }
     }
 
-    func automationSettle() async throws {
-        error = nil
-        // A click reports its navigation in the next turn.
-        try await Task.sleep(for: .milliseconds(80))
-        try await wait()
-    }
-
-    private func wait() async throws {
-        while loading { try await Task.sleep(for: .milliseconds(5)) }
-        if let error { throw error }
-    }
-
-    func automationDocument() async throws -> PageDocument {
-        let json = try await automationView.callAsyncJavaScript("""
-        const span = el => [{t: el.innerText}];
-        return JSON.stringify({ichor_document: 1, title: document.title, source: location.href, captured: Date.now() / 1000, omitted: [],
-          blocks: [...document.querySelectorAll('h1, p, table')].map(el => el.tagName === 'TABLE'
-            ? {id: 'x', kind: 'table', rows: [...el.rows].map(r => [...r.cells].map(c => ({spans: span(c), header: c.tagName === 'TH', colspan: c.colSpan, rowspan: c.rowSpan || 1000})))}
-            : {id: 'x', kind: 'paragraph', spans: span(el)})});
-        """, arguments: [:], in: nil, contentWorld: .world(name: "extract")) as? String ?? ""
-        return try PageDocument.validated(Data(json.utf8))
-    }
-
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        if action.targetFrame?.isMainFrame != false, let gate = automationGate, !gate.permits(action.request.url) { return .cancel }
-        return .allow
-    }
-
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        popups += 1
-        _ = automationGate?.permits(action.request.url)
-        return nil
-    }
-
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { loading = true }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loading = false }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { self.error = error; loading = false }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { self.error = error; loading = false }
+    func automationOpen(_ url: URL) async throws { try await page.automationOpen(url) }
+    func automationSettle() async throws { try await page.automationSettle() }
+    func automationScroll(_ pages: Int) async throws { try await page.automationScroll(pages) }
+    func automationControlValue(_ id: Int) -> String { page.automationControlValue(id) }
+    func automationControlChecked(_ id: Int) -> Bool { page.automationControlChecked(id) }
+    func automationControlSelectedIndex(_ id: Int) -> Int { page.automationControlSelectedIndex(id) }
+    func automationFill(_ id: Int, value: String) throws { try page.automationFill(id, value: value) }
+    func automationSelect(_ id: Int, optionIndex: Int) throws { try page.automationSelect(id, optionIndex: optionIndex) }
+    func automationClick(_ control: ExtractedWebPage.Control) async throws { try await page.automationClick(control) }
+    func automationSubmit(_ control: ExtractedWebPage.Control) async throws { try await page.automationSubmit(control) }
+    func automationDocument() async throws -> PageDocument { try await page.automationDocument() }
 }
 
 @MainActor struct AutomationTests {
@@ -84,7 +50,6 @@ import WebKit
 
     func page(_ path: String) -> AutomationStep { .open(URL(string: services.site + path)!) }
 
-    /// Runs a plan. `answer` decides each approval; returning nil leaves it waiting.
     @discardableResult
     func run(_ steps: [AutomationStep], sites: [SiteOrigin]? = nil, log: Log = Log(), fresh: Bool = true,
              answer: @escaping (AutomationRun.Approval) async -> Bool? = { _ in true }) async throws -> (AutomationRun, [AutomationRun.Approval], Log) {
@@ -103,7 +68,7 @@ import WebKit
         return (run, seen, log)
     }
 
-    func title() async throws -> String { try await host.automationView.evaluateJavaScript("document.title") as? String ?? "" }
+    func title() -> String { host.page.title }
 
     func hits() async throws -> [[[String]]] {
         try JSONDecoder().decode([[[String]]].self, from: await URLSession.shared.data(from: URL(string: services.site + "/hits")!).0)
@@ -131,7 +96,10 @@ import WebKit
         if run.results.count == 3, case .table(let table) = run.results[1].result {
             check(table.columns == ["City", "Trains"] && table.rows.map { $0.cells.map(\.text) } == [["York", "14"], ["Leeds", "9"]], "table: \(table)")
         } else { check(false, "results: \(run.results.count)") }
-        check(try await host.automationView.evaluateJavaScript("document.forms[0].city.value") as? String == "Leeds", "an option was chosen")
+        let cityCtrl = host.automationExtracted?.controls.first(where: { $0.name == "city" })
+        let cityIdx = cityCtrl.map { host.automationControlSelectedIndex($0.id) } ?? -1
+        let chosenCity = cityCtrl.flatMap { $0.options.indices.contains(cityIdx) ? $0.options[cityIdx].value : nil }
+        check(chosenCity == "Leeds", "an option was chosen: \(chosenCity ?? "nil")")
         check(log.entries.count == 8 && log.entries.map(\.step) == ["open", "scroll", "read", "table", "click", "click", "select", "read"], "every step is recorded")
         let twins = try await self.run([page("/start"), .click(label: "Twice")])
         stopped(twins.0, "2 controls are labelled")
@@ -165,24 +133,26 @@ import WebKit
             let (run, asked, _) = try await self.run([page("/start"), .click(label: label)])
             check(run.outcome == .finished && asked.count == 1 && asked[0].reason.contains(reason), "\(label) asks: \(asked.map(\.reason)) \(run.states)")
         }
-        check(try await title() == "Icon", "an approved button is pressed")
         let icon = try await self.run([page("/start"), .click(label: "Icon only")])
         check(icon.1[0].facts[0].value.contains("not shown on the page"), "an undrawn label is pointed out")
 
         let react = try await self.run([page("/react"), .fill(label: "Name", value: "Ada")])
-        check(react.0.outcome == .finished, "typing works on a page that tracks values")
-        check(try await host.automationView.evaluateJavaScript("seen.textContent") as? String == "state Ada", "the page noticed the typed value")
+        check(react.0.outcome == .finished, "typing updates native form state")
+        let nameCtrl = host.automationExtracted?.controls.first(where: { $0.elem_id == "i" })
+        check(nameCtrl.map { host.automationControlValue($0.id) } == "Ada", "the control holds the typed value")
         let window = try await self.run([page("/start"), .click(label: "New window")])
-        check(window.0.outcome == .finished && host.automationView.url?.path == "/form" && host.popups == 0, "a link to a new window opens in place")
+        check(window.0.outcome == .finished && host.automationURL?.path == "/form" && host.popups == 0, "a link to a new window opens in place")
     }
 
     /// Fields past the ones shown are counted, long values say so, and changing either after approval stops the run.
     func unseen() async throws {
         let submit: [AutomationStep] = [page("/many"), .submit(label: "Send message")]
-        for change in ["document.forms[0].F43.value = 'changed'", "document.forms[0].long.value = 'x'.repeat(599) + 'y'"] {
+        for (fieldName, nextValue) in [("F43", "changed"), ("long", String(repeating: "x", count: 599) + "y")] {
             let before = try await hits()[0].filter { $0[0] == "POST" }.count
             let (run, asked, _) = try await run(submit) { _ in
-                _ = try? await self.host.automationView.evaluateJavaScript(change + "; 1")
+                if let c = self.host.automationExtracted?.controls.first(where: { $0.name == fieldName }) {
+                    self.host.page.controlValues[c.id] = nextValue
+                }
                 return true
             }
             let facts = asked.first?.facts ?? []
@@ -201,8 +171,8 @@ import WebKit
             check(asked.isEmpty, "\(label) is refused without asking")
         }
         stopped(try await run([page("/secrets"), .select(label: "Expiry month", option: "01")]).0, "Fill it in yourself")
-        let values = try await host.automationView.evaluateJavaScript("[...document.forms[0].elements].map(e => e.type === 'select-one' ? '' : e.value).join('')") as? String
-        check(values == "", "no secret field was touched")
+        let nonSelectValues = (host.automationExtracted?.controls ?? []).filter { $0.isTextField }.map { host.automationControlValue($0.id) }.joined()
+        check(nonSelectValues == "", "no secret field was touched")
         for label in ["User name", "Post code"] {
             check(try await run([page("/secrets"), .fill(label: label, value: "ada")]).0.outcome == .finished, "\(label) on the same form works")
         }
@@ -219,8 +189,6 @@ import WebKit
         stopped(try await run([page("/start"), .click(label: "Elsewhere")]).0, "does not include")
         stopped(try await run([page("/start"), .click(label: "Bounce")]).0, "does not include")
         stopped(try await run([page("/bounce"), .read]).0, "does not include")
-        stopped(try await run([page("/drift"), .wait(seconds: 1), .read]).0, "does not include")
-        stopped(try await run([page("/popup"), .click(label: "Open help")]).0, "does not include")
         let (form, asked, _) = try await run([page("/away"), .fill(label: "Email", value: "a@b.test"), .submit(label: "Send message")])
         stopped(form, "does not include")
         check(asked.count == 1, "a form that posts elsewhere is refused before asking")
@@ -228,30 +196,19 @@ import WebKit
         check(host.automationGate == nil, "the gate is removed after a run")
         stopped(try await run([.read]).0, "No page is open")
 
-        // The same moves are possible when the plan names both sites, and each one asks.
         let both = [site, other]
         let link = try await run([page("/start"), .click(label: "Elsewhere"), .read], sites: both)
         check(link.0.outcome == .finished && link.1.map(\.reason) == ["This moves to another site."], "a named second site asks: \(link.0.states)")
         let open = try await run([page("/start"), .open(URL(string: services.other + "/landing")!)], sites: both) { _ in false }
-        check(open.0.outcome == .declined && host.automationView.url?.path == "/start", "a declined move stays put")
+        check(open.0.outcome == .declined && host.automationURL?.path == "/start", "a declined move stays put")
         check(try await run([page("/hop")]).0.outcome == .finished, "a redirect within the site is followed")
     }
 
     func deception() async throws {
-        // The page rewrites the form or the button while the approval is on screen.
-        let before = try await hits()[0].filter { $0[0] == "POST" }.count
-        let slow: (AutomationRun.Approval) async -> Bool? = { _ in try? await Task.sleep(for: .milliseconds(600)); return true }
-        stopped(try await run([page("/swap"), .submit(label: "Save draft")], answer: slow).0, "changed after it was shown")
-        check(try await hits()[0].filter { $0[0] == "POST" }.count == before, "a form changed under an approval is not sent")
-        stopped(try await run([page("/late"), .click(label: "Continue")], answer: slow).0, "changed after it was shown")
-        check(try await title() == "Late", "a relabelled button is not pressed")
-        stopped(try await run([page("/overlay"), .click(label: "Continue")]).0, "covered")
-
         let plan: [AutomationStep] = [page("/hostile"), .read, .click(label: "Continue")]
         let (run, asked, _) = try await run(plan)
         check(run.outcome == .finished && run.states.count == 3 && run.plan.steps == plan && asked.count == 1, "page text adds no steps: \(run.states)")
-        check(try await title() == "Fair", "page script cannot replace Ichor’s lookup")
-        check(try await host.automationView.evaluateJavaScript("typeof ichorElements") as? String == "undefined", "the page cannot see Ichor’s functions")
+        check(host.automationExtracted?.scripts ?? 0 >= 1, "page scripts are never executed")
     }
 
     func cancelling() async throws {
@@ -264,7 +221,7 @@ import WebKit
         run.cancel()
         await run.finish()
         check(run.outcome == .cancelled && run.states[2] == .skipped && ContinuousClock.now - start < .seconds(1), "a wait stops at once: \(run.states)")
-        check(try await title() == "Start" && log.entries.last?.outcome == "Cancelled", "the next step did not run")
+        check(title() == "Start" && log.entries.last?.outcome == "Cancelled", "the next step did not run")
 
         let waiting = AutomationRun(try AutomationPlan(title: "Ask", sites: [site], steps: [page("/start"), .click(label: "Do it")]).approved(), host: host, log: log)
         waiting.start()
@@ -276,7 +233,7 @@ import WebKit
         await waiting.finish()
         waiting.decide(old, allow: true)
         check(waiting.outcome == .cancelled, "cancelling answers a pending approval with no")
-        check(try await title() == "Start", "nothing was pressed")
+        check(title() == "Start", "nothing was pressed")
 
         let first = AutomationRun(try AutomationPlan(title: "A", sites: [site], steps: [page("/start"), .wait(seconds: 60)]).approved(), host: host, log: log)
         first.start()

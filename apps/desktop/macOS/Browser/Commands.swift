@@ -52,7 +52,6 @@ import AppKit
         all.first { Self.shortcut(for: $0, in: settings) == shortcut }
     }
 
-    /// Gives a shortcut to one command and takes it from any other.
     static func assign(_ shortcut: Shortcut?, to command: Command, in settings: inout Settings) {
         if let shortcut, let owner = self.command(using: shortcut, in: settings), owner.id != command.id {
             settings.shortcuts[owner.id] = Settings.ShortcutChoice.removed
@@ -61,12 +60,12 @@ import AppKit
         else { settings.shortcuts[command.id] = shortcut.map { .custom($0) } ?? Settings.ShortcutChoice.removed }
     }
 
-    /// Runs a command if it applies right now.
     @discardableResult
     static func run(_ id: String, in browser: Browser) -> Bool {
         let command = self[id]
         guard command.enabled(browser) else { return false }
         command.run(browser)
+        browser.notifyChange()
         return true
     }
 
@@ -102,11 +101,11 @@ import AppKit
 
     private static let navigate: [Command] = [
         Command("go.location", .navigate, "Open Location", keywords: "address url", Shortcut("l")) { $0.focusRequest += 1 },
-        Command("go.back", .navigate, "Back", Shortcut("["), enabled: { $0.selected.canGoBack }) { $0.selected.back() },
-        Command("go.forward", .navigate, "Forward", Shortcut("]"), enabled: { $0.selected.canGoForward }) { $0.selected.forward() },
+        Command("go.back", .navigate, "Back", Shortcut("["), enabled: { $0.selected.canGoBack }) { $0.selected.back(); $0.syncAddressFromSelected() },
+        Command("go.forward", .navigate, "Forward", Shortcut("]"), enabled: { $0.selected.canGoForward }) { $0.selected.forward(); $0.syncAddressFromSelected() },
         Command("go.reload", .navigate, "Reload", keywords: "refresh", Shortcut("r")) { $0.selected.reload() },
-        Command("go.stop", .navigate, "Stop Loading", Shortcut("."), enabled: { $0.selected.web?.loading == true }) { $0.selected.web?.view.stopLoading() },
-        Command("go.start", .navigate, "Start Page", keywords: "home", Shortcut("h", [.command, .shift])) { $0.selected.visit(nil) },
+        Command("go.stop", .navigate, "Stop Loading", Shortcut("."), enabled: { $0.selected.web?.loading == true }) { $0.selected.web?.stopLoading() },
+        Command("go.start", .navigate, "Start Page", keywords: "home", Shortcut("h", [.command, .shift])) { $0.selected.visit(nil); $0.syncAddressFromSelected() },
         Command("tab.previous", .navigate, "Previous Tab", Shortcut("tab", [.control, .shift]), enabled: manyTabs) { $0.cycle(-1) },
         Command("tab.next", .navigate, "Next Tab", Shortcut("tab", .control), enabled: manyTabs) { $0.cycle(1) },
     ] + (1...9).map { number in
@@ -157,11 +156,8 @@ import AppKit
             Task { await browser.exportReader() }
         },
         Command("page.export", .page, "Export PNG…", keywords: "save image", Shortcut("s"), enabled: { $0.selected.frame != nil }) { $0.export() },
-        Command("page.print", .page, "Print…", keywords: "pdf save", Shortcut("p"), enabled: hasWeb) { browser in
-            guard let view = browser.selected.web?.view, let window = view.window else { return }
-            let operation = view.printOperation(with: .shared)
-            operation.view?.frame = view.bounds
-            operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        Command("page.print", .page, "Print…", keywords: "pdf save", Shortcut("p"), enabled: { $0.selected.reader != nil || $0.selected.web != nil }) { browser in
+            Task { await browser.exportReader() }
         },
         Command("page.copy", .page, "Copy Address", keywords: "url link", Shortcut("c", [.command, .shift]), enabled: hasPage) { browser in
             guard let url = browser.selected.url else { return }
@@ -182,8 +178,6 @@ import AppKit
         Command("ai.automation", .intelligence, { $0.showsAutomation ? "Hide Automation" : "Show Automation" }, keywords: "ai workflow fill click activity", Shortcut("a", [.command, .shift])) {
             $0.showsAutomation.toggle()
         },
-        Command("chatgpt.toggle", .intelligence, { $0.chatGPT.isPresented ? "Hide ChatGPT" : "Show ChatGPT" }, keywords: "ai sidebar", Shortcut("g", [.command, .shift]),
-                enabled: { !$0.isPrivate }) { $0.chatGPT.isPresented.toggle() },
     ]
 
     private static let app: [Command] = [
@@ -195,9 +189,9 @@ import AppKit
 
 extension Notification.Name {
     static let openPrivateWindow = Notification.Name("IchorOpenPrivateWindow")
+    static let openSettingsWindow = Notification.Name("IchorOpenSettingsWindow")
 }
 
-/// macOS owns passwords. Ichor only opens its manager.
 @MainActor enum Passwords {
     static let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Passwords")
     static func open() { if let app { NSWorkspace.shared.openApplication(at: app, configuration: .init()) } }

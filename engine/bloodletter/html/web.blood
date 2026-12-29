@@ -1,0 +1,1420 @@
+namespace bloodletter
+
+// Forgiving UTF-8 HTML tokenizer, tree builder, CSS visibility resolver, PageDocument extractor
+// and interactive control extractor. Pure Blood, zero capabilities.
+
+const MAX_WEB_HTML: u64 = 4194304
+const MAX_WEB_NODES: u64 = 65536
+const MAX_WEB_DEPTH: u64 = 128
+
+struct WebAttr { name: str, value: str }
+
+struct WebNode {
+    tag: str, parent: u64, children: Vec<u64> = [], attrs: Vec<WebAttr> = [],
+    text: str = "", hidden: bool = false, opacity_zero: bool = false,
+    inline_box: bool = false, dir_rtl: bool = false
+}
+
+struct WebCssRule {
+    sel: str, hide: bool = false, show: bool = false, faint: bool = false, rtl: bool = false
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+priv fn to_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() { out.push_byte(ascii_lower_byte(s.byte(i))) }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_ws(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 || b == 12 }
+
+priv fn collapse_ws(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let space = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if is_ws(b) {
+            if !space { out.push_byte(32); space = true }
+        } else {
+            out.push_byte(b)
+            space = false
+        }
+    }
+    let text = std.text.from_utf8_lossy(out)
+    text.trim()
+}
+
+priv fn push_utf8_scalar(mut out: std.bytes.Bytes, cp: u32) {
+    if cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) { return }
+    if cp < 0x80 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800 {
+        out.push_byte((0xC0u32 | (cp >> 6)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3F)).to_u8())
+    } else if cp < 0x10000 {
+        out.push_byte((0xE0u32 | (cp >> 12)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3F)).to_u8())
+    } else {
+        out.push_byte((0xF0u32 | (cp >> 18)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3F)).to_u8())
+    }
+}
+
+priv fn decode_entities(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i = 0u64
+    let n = s.len()
+    while i < n {
+        if s.byte(i) != '&' {
+            out.push_byte(s.byte(i))
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < n && end < i + 12 && s.byte(end) != ';' && s.byte(end) != '&' && !is_ws(s.byte(end)) {
+            end += 1
+        }
+        if end < n && s.byte(end) == ';' {
+            let ent = s[i + 1..end]
+            let handled = true
+            if ent.starts_with("#x") || ent.starts_with("#X") {
+                let v = 0u32
+                let ok = ent.len() > 2
+                for k in 2..ent.len() {
+                    let b = ent.byte(k)
+                    if b >= '0' && b <= '9' { v = v * 16 + (b - '0').to_u32() }
+                    else if b >= 'a' && b <= 'f' { v = v * 16 + (b - 'a' + 10).to_u32() }
+                    else if b >= 'A' && b <= 'F' { v = v * 16 + (b - 'A' + 10).to_u32() }
+                    else { ok = false; break }
+                }
+                if ok { push_utf8_scalar(mut out, v) } else { handled = false }
+            } else if ent.starts_with("#") {
+                let v = 0u32
+                let ok = ent.len() > 1
+                for k in 1..ent.len() {
+                    let b = ent.byte(k)
+                    if b >= '0' && b <= '9' { v = v * 10 + (b - '0').to_u32() }
+                    else { ok = false; break }
+                }
+                if ok { push_utf8_scalar(mut out, v) } else { handled = false }
+            } else if ent == "amp" { out.push_byte('&') }
+            else if ent == "lt" { out.push_byte('<') }
+            else if ent == "gt" { out.push_byte('>') }
+            else if ent == "quot" { out.push_byte('"') }
+            else if ent == "apos" { out.push_byte('\'') }
+            else if ent == "nbsp" { out.push_byte(' ') }
+            else if ent == "mdash" { out.push_str("\u{2014}") }
+            else if ent == "ndash" { out.push_str("\u{2013}") }
+            else if ent == "hellip" { out.push_str("\u{2026}") }
+            else if ent == "ldquo" { out.push_str("\u{201C}") }
+            else if ent == "rdquo" { out.push_str("\u{201D}") }
+            else if ent == "lsquo" { out.push_str("\u{2018}") }
+            else if ent == "rsquo" { out.push_str("\u{2019}") }
+            else if ent == "copy" { out.push_str("\u{00A9}") }
+            else { handled = false }
+            if handled { i = end + 1; continue }
+        }
+        out.push_byte('&')
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_void_tag(tag: str) -> bool {
+    tag == "area" || tag == "base" || tag == "br" || tag == "col" || tag == "embed" ||
+        tag == "hr" || tag == "img" || tag == "input" || tag == "link" || tag == "meta" ||
+        tag == "param" || tag == "source" || tag == "track" || tag == "wbr"
+}
+
+priv fn is_raw_tag(tag: str) -> bool { tag == "script" || tag == "style" || tag == "title" || tag == "textarea" }
+
+priv fn is_block_tag(tag: str) -> bool {
+    tag == "div" || tag == "p" || tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" ||
+        tag == "h5" || tag == "h6" || tag == "ul" || tag == "ol" || tag == "li" || tag == "pre" ||
+        tag == "blockquote" || tag == "table" || tag == "thead" || tag == "tbody" || tag == "tfoot" ||
+        tag == "tr" || tag == "td" || tag == "th" || tag == "figure" || tag == "figcaption" ||
+        tag == "article" || tag == "section" || tag == "main" || tag == "header" || tag == "footer" ||
+        tag == "nav" || tag == "aside" || tag == "hr" || tag == "form" || tag == "fieldset" ||
+        tag == "details" || tag == "summary" || tag == "dl" || tag == "dt" || tag == "dd" ||
+        tag == "caption" || tag == "body" || tag == "html"
+}
+
+priv fn WebNode.attr(node: WebNode, name: str) -> Option<str> {
+    for a in node.attrs { if a.name == name { return .Some(a.value.clone()) } }
+    .None
+}
+
+priv fn WebNode.has_attr(node: WebNode, name: str) -> bool {
+    for a in node.attrs { if a.name == name { return true } }
+    false
+}
+
+priv fn find_raw_close(html: str, from: u64, tag: str) -> u64 {
+    let n = html.len()
+    let tlen = tag.len()
+    let i = from
+    while i + 2 + tlen < n {
+        if html.byte(i) == '<' && html.byte(i + 1) == '/' {
+            let ok = for k in 0..tlen {
+                if ascii_lower_byte(html.byte(i + 2 + k)) != tag.byte(k) { break false }
+            } else { true }
+            if ok {
+                let after = i + 2 + tlen
+                if after < n && (html.byte(after) == '>' || is_ws(html.byte(after))) { return i }
+            }
+        }
+        i += 1
+    }
+    n
+}
+
+priv fn parse_style_decls(css: str) -> (bool, bool, bool, bool) {
+    let hide = false
+    let show = false
+    let faint = false
+    let rtl = false
+    let at = 0u64
+    let n = css.len()
+    while at < n {
+        let semi = std.bytes.find_byte(css, at, n, ';')
+        let part = css[at..semi].trim_view()
+        at = if semi < n { semi + 1 } else { n }
+        let colon = std.bytes.find_byte(part, 0, part.len(), ':')
+        if colon >= part.len() { continue }
+        let k = to_lower(part[..colon].trim())
+        let v = to_lower(part[colon + 1..].trim())
+        if k == "display" {
+            if v == "none" { hide = true }
+            else { show = true }
+        } else if k == "visibility" {
+            if v == "hidden" || v == "collapse" { hide = true }
+        } else if k == "opacity" {
+            if v == "0" || v == "0.0" || v == "0.00" || v == ".0" || v == "0.05" { faint = true }
+        } else if k == "direction" && v == "rtl" {
+            rtl = true
+        }
+    }
+    (hide, show, faint, rtl)
+}
+
+priv fn parse_css_rules(css: str, mut rules: Vec<WebCssRule>) {
+    let at = 0u64
+    let n = css.len()
+    while at < n && rules.len() < 1024 {
+        let open = std.bytes.find_byte(css, at, n, '{')
+        if open >= n { break }
+        let close = std.bytes.find_byte(css, open + 1, n, '}')
+        if close >= n { break }
+        let sels = css[at..open]
+        let (hide, show, faint, rtl) = parse_style_decls(css[open + 1..close])
+        if hide || show || faint || rtl {
+            let s_at = 0u64
+            while s_at < sels.len() {
+                let comma = std.bytes.find_byte(sels, s_at, sels.len(), ',')
+                let sel = to_lower(sels[s_at..comma].trim())
+                s_at = if comma < sels.len() { comma + 1 } else { sels.len() }
+                if !sel.is_empty() && rules.len() < 1024 {
+                    rules.push(WebCssRule { sel, hide, show, faint, rtl })
+                }
+            }
+        }
+        at = close + 1
+    }
+}
+
+priv fn has_word(list: str, word: str) -> bool {
+    let at = 0u64
+    let n = list.len()
+    while at < n {
+        while at < n && is_ws(list.byte(at)) { at += 1 }
+        let start = at
+        while at < n && !is_ws(list.byte(at)) { at += 1 }
+        if at > start && to_lower(list[start..at]) == word { return true }
+    }
+    false
+}
+
+priv fn rule_matches(node: WebNode, sel: str) -> bool {
+    if sel.is_empty() { return false }
+    if sel.starts_with(".") {
+        let want = sel[1..]
+        return match node.attr("class") { .Some(cls) => has_word(cls, want), .None => false }
+    }
+    if sel.starts_with("#") {
+        let want = sel[1..]
+        return match node.attr("id") { .Some(id) => to_lower(id) == want, .None => false }
+    }
+    node.tag == sel
+}
+
+priv fn should_auto_close(open_tag: str, next_tag: str) -> bool {
+    if open_tag == "p" && is_block_tag(next_tag) { return true }
+    if open_tag == "li" && next_tag == "li" { return true }
+    if (open_tag == "dt" || open_tag == "dd") && (next_tag == "dt" || next_tag == "dd") { return true }
+    if (open_tag == "td" || open_tag == "th") && (next_tag == "td" || next_tag == "th" || next_tag == "tr") { return true }
+    if open_tag == "tr" && next_tag == "tr" { return true }
+    if open_tag == "option" && next_tag == "option" { return true }
+    if open_tag == "head" && next_tag == "body" { return true }
+    false
+}
+
+priv fn parse_web_html(html: str) -> (Vec<WebNode>, Vec<WebCssRule>) {
+    let nodes = Vec.new<WebNode>()
+    let rules = Vec.new<WebCssRule>()
+    nodes.push(WebNode { tag: "#document", parent: 0 })
+    let cur = 0u64
+    let depth = 0u64
+    let i = 0u64
+    let n = html.len()
+    while i < n && nodes.len() < MAX_WEB_NODES {
+        if html.byte(i) == '<' {
+            if i + 4 <= n && html.byte(i + 1) == '!' && html.byte(i + 2) == '-' && html.byte(i + 3) == '-' {
+                let end = std.bytes.find(html, i + 4, n, "-->")
+                i = if end < n { end + 3 } else { n }
+                continue
+            }
+            if i + 2 <= n && (html.byte(i + 1) == '!' || html.byte(i + 1) == '?') {
+                let end = std.bytes.find_byte(html, i + 2, n, '>')
+                i = if end < n { end + 1 } else { n }
+                continue
+            }
+            if i + 2 <= n && html.byte(i + 1) == '/' {
+                let p = i + 2
+                while p < n && !is_ws(html.byte(p)) && html.byte(p) != '>' { p += 1 }
+                let close_tag = to_lower(html[i + 2..p])
+                let end = std.bytes.find_byte(html, p, n, '>')
+                i = if end < n { end + 1 } else { n }
+                // Walk up at most 16 levels to find a matching open tag.
+                let scan = cur
+                let steps = 0u64
+                while scan != 0 && steps < 16 {
+                    if nodes[scan].tag == close_tag {
+                        cur = nodes[scan].parent
+                        if depth > steps { depth -= steps + 1 } else { depth = 0 }
+                        break
+                    }
+                    scan = nodes[scan].parent
+                    steps += 1
+                }
+                continue
+            }
+            let p = i + 1
+            while p < n && !is_ws(html.byte(p)) && html.byte(p) != '>' && html.byte(p) != '/' { p += 1 }
+            let tag = to_lower(html[i + 1..p])
+            if tag.is_empty() {
+                i += 1
+                continue
+            }
+            let attrs = Vec.new<WebAttr>()
+            let self_close = false
+            while p < n {
+                while p < n && is_ws(html.byte(p)) { p += 1 }
+                if p >= n { break }
+                if html.byte(p) == '>' { p += 1; break }
+                if html.byte(p) == '/' {
+                    self_close = true
+                    p += 1
+                    continue
+                }
+                let ns = p
+                while p < n && !is_ws(html.byte(p)) && html.byte(p) != '=' && html.byte(p) != '>' && html.byte(p) != '/' { p += 1 }
+                let aname = to_lower(html[ns..p])
+                while p < n && is_ws(html.byte(p)) { p += 1 }
+                let aval = ""
+                if p < n && html.byte(p) == '=' {
+                    p += 1
+                    while p < n && is_ws(html.byte(p)) { p += 1 }
+                    if p < n && (html.byte(p) == '"' || html.byte(p) == '\'') {
+                        let q = html.byte(p)
+                        p += 1
+                        let vs = p
+                        while p < n && html.byte(p) != q { p += 1 }
+                        aval = decode_entities(html[vs..p])
+                        if p < n { p += 1 }
+                    } else {
+                        let vs = p
+                        while p < n && !is_ws(html.byte(p)) && html.byte(p) != '>' { p += 1 }
+                        aval = decode_entities(html[vs..p])
+                    }
+                }
+                if !aname.is_empty() && attrs.len() < 64 {
+                    attrs.push(WebAttr { name: aname, value: aval })
+                }
+            }
+            i = p
+            while cur != 0 && should_auto_close(nodes[cur].tag, tag) {
+                cur = nodes[cur].parent
+                if depth > 0 { depth -= 1 }
+            }
+            let idx = nodes.len()
+            let node = WebNode { tag: tag.clone(), parent: cur, attrs, inline_box: !is_block_tag(tag) }
+            nodes[cur].children.push(idx)
+            nodes.push(move node)
+            if is_raw_tag(tag) && !self_close {
+                let end = find_raw_close(html, i, tag)
+                let raw = html[i..end]
+                if tag == "style" {
+                    parse_css_rules(raw, mut rules)
+                } else if !raw.is_empty() && nodes.len() < MAX_WEB_NODES {
+                    let tidx = nodes.len()
+                    let text = if tag == "script" { raw.clone() } else { decode_entities(raw) }
+                    nodes[idx].children.push(tidx)
+                    nodes.push(WebNode { tag: "#text", parent: idx, text })
+                }
+                let gt = std.bytes.find_byte(html, end, n, '>')
+                i = if gt < n { gt + 1 } else { n }
+                continue
+            }
+            if !self_close && !is_void_tag(tag) && depth < MAX_WEB_DEPTH {
+                cur = idx
+                depth += 1
+            }
+        } else {
+            let end = std.bytes.find_byte(html, i, n, '<')
+            let raw = html[i..end]
+            i = end
+            if !raw.is_empty() {
+                let tidx = nodes.len()
+                nodes[cur].children.push(tidx)
+                nodes.push(WebNode { tag: "#text", parent: cur, text: decode_entities(raw) })
+            }
+        }
+    }
+    // Apply CSS rules and inline style attributes for visibility/direction.
+    for k in 1..nodes.len() {
+        if nodes[k].tag == "#text" { continue }
+        let hide = nodes[k].has_attr("hidden")
+        let faint = false
+        let rtl = match nodes[k].attr("dir") { .Some(d) => to_lower(d) == "rtl", .None => false }
+        for rule in rules {
+            if rule_matches(nodes[k], rule.sel) {
+                if rule.hide { hide = true }
+                if rule.show { hide = false }
+                if rule.faint { faint = true }
+                if rule.rtl { rtl = true }
+            }
+        }
+        if nodes[k].attr("style") is .Some(st) {
+            let (sh, ss, sf, sr) = parse_style_decls(st)
+            if sh { hide = true }
+            if ss { hide = false }
+            if sf { faint = true }
+            if sr { rtl = true }
+        }
+        nodes[k].hidden = hide
+        nodes[k].opacity_zero = faint
+        nodes[k].dir_rtl = rtl
+    }
+    (nodes, rules)
+}
+
+priv fn find_scheme_sep(s: str) -> u64 {
+    let n = s.len()
+    let i = 0u64
+    while i + 2 < n {
+        if s.byte(i) == ':' && s.byte(i + 1) == '/' && s.byte(i + 2) == '/' { return i }
+        i += 1
+    }
+    n
+}
+
+priv fn is_http_url(s: str) -> bool {
+    let sep = find_scheme_sep(s)
+    if sep >= s.len() { return false }
+    let scheme = to_lower(s[..sep])
+    scheme == "http" || scheme == "https"
+}
+
+priv fn resolve_web_url(base: str, href: str) -> Option<str> {
+    let h = href.trim()
+    if h.is_empty() { return .None }
+    let low = to_lower(h)
+    if is_http_url(low) || low.starts_with("mailto:") {
+        return .Some(h)
+    }
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("file:") {
+        return .None
+    }
+    if h.starts_with("//") {
+        let scheme = if base.starts_with("http:") { "http:" } else { "https:" }
+        return .Some("$scheme$h")
+    }
+    let sep = find_scheme_sep(base)
+    if sep >= base.len() { return .None }
+    let after = sep + 3
+    let slash = std.bytes.find_byte(base, after, base.len(), '/')
+    let origin = base[..slash]
+    if h.starts_with("/") { return .Some("$origin$h") }
+    if h.starts_with("#") {
+        let hash = std.bytes.find_byte(base, 0, base.len(), '#')
+        return .Some("${base[..hash]}$h")
+    }
+    if h.starts_with("?") {
+        let q = std.bytes.find_byte(base, 0, base.len(), '?')
+        let hash = std.bytes.find_byte(base, 0, base.len(), '#')
+        let cut = std.num.min(q, hash)
+        return .Some("${base[..cut]}$h")
+    }
+    let cut = std.num.min(std.bytes.find_byte(base, 0, base.len(), '?'), std.bytes.find_byte(base, 0, base.len(), '#'))
+    let path_end = cut
+    while path_end > slash && base.byte(path_end - 1) != '/' { path_end -= 1 }
+    if path_end <= slash { return .Some("$origin/$h") }
+    .Some("${base[..path_end]}$h")
+}
+
+priv fn raw_text(nodes: [WebNode], idx: u64, mut out: std.bytes.Bytes) {
+    if nodes[idx].tag == "#text" { out.push_str(nodes[idx].text); return }
+    if nodes[idx].tag == "script" || nodes[idx].tag == "style" || nodes[idx].tag == "noscript" { return }
+    for c in nodes[idx].children { raw_text(nodes, c, mut out) }
+}
+
+priv fn plain_text(nodes: [WebNode], idx: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    raw_text(nodes, idx, mut b)
+    collapse_ws(std.text.from_utf8_lossy(b))
+}
+
+priv fn is_junk_name(name: str) -> bool {
+    let low = to_lower(name)
+    for token in ["share", "sharing", "social", "related", "recommend", "promo", "advert", "sponsor",
+                  "newsletter", "subscribe", "cookie", "breadcrumb", "skip-link", "sr-only",
+                  "visually-hidden", "mw-editsection", "noprint"] {
+        if std.bytes.find(low, 0, low.len(), token) < low.len() { return true }
+    }
+    false
+}
+
+priv fn has_img_descendant(nodes: [WebNode], idx: u64) -> bool {
+    if nodes[idx].tag == "img" { return true }
+    for c in nodes[idx].children { if has_img_descendant(nodes, c) { return true } }
+    false
+}
+
+priv fn is_skipped_tag(tag: str) -> bool {
+    tag == "script" || tag == "style" || tag == "noscript" || tag == "template" || tag == "link" ||
+        tag == "meta" || tag == "nav" || tag == "footer" || tag == "button" || tag == "input" ||
+        tag == "select" || tag == "textarea" || tag == "dialog" || tag == "option" ||
+        tag == "datalist" || tag == "progress" || tag == "meter" || tag == "map" || tag == "head"
+}
+
+priv fn is_editable(node: WebNode) -> bool {
+    if !node.has_attr("contenteditable") { return false }
+    match node.attr("contenteditable") { .Some(v) => to_lower(v) != "false", .None => true }
+}
+
+priv fn is_gone(nodes: [WebNode], idx: u64, strip_chrome: bool) -> bool {
+    let node = nodes[idx]
+    if node.hidden || node.opacity_zero { return true }
+    if strip_chrome && is_skipped_tag(node.tag) { return true }
+    if !strip_chrome && (node.tag == "script" || node.tag == "style" || node.tag == "noscript" ||
+        node.tag == "template" || node.tag == "head" || node.tag == "meta" || node.tag == "link" ||
+        node.tag == "title") { return true }
+    if node.attr("aria-hidden") is .Some(v) && to_lower(v) == "true" && !has_img_descendant(nodes, idx) { return true }
+    if strip_chrome && node.tag != "body" && node.tag != "main" && node.tag != "article" {
+        let id = node.attr("id") ?? ""
+        let cls = node.attr("class") ?? ""
+        if (!id.is_empty() || !cls.is_empty()) && is_junk_name("$id $cls") && plain_text(nodes, idx).len() < 600 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn find_body(nodes: [WebNode]) -> u64 {
+    for i in 1..nodes.len() { if nodes[i].tag == "body" { return i } }
+    0
+}
+
+priv fn find_meta(nodes: [WebNode], name: str) -> Option<str> {
+    for i in 1..nodes.len() {
+        if nodes[i].tag != "meta" { continue }
+        let prop = nodes[i].attr("property") ?? ""
+        let nm = nodes[i].attr("name") ?? ""
+        if to_lower(prop) == name || to_lower(nm) == name {
+            if nodes[i].attr("content") is .Some(c) {
+                let t = c.trim()
+                if !t.is_empty() { return .Some(t) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn find_title_tag(nodes: [WebNode]) -> str {
+    for i in 1..nodes.len() {
+        if nodes[i].tag == "title" { return plain_text(nodes, i) }
+    }
+    ""
+}
+
+priv fn find_h1_text(nodes: [WebNode], root: u64) -> str {
+    if nodes[root].tag == "h1" && !nodes[root].hidden {
+        let t = plain_text(nodes, root)
+        if t.len() > 2 { return t }
+    }
+    for c in nodes[root].children {
+        let t = find_h1_text(nodes, c)
+        if !t.is_empty() { return t }
+    }
+    ""
+}
+
+priv fn url_host(url: str) -> str {
+    let sep = find_scheme_sep(url)
+    if sep >= url.len() { return "" }
+    let start = sep + 3
+    let end = start
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != ':' && url.byte(end) != '?' { end += 1 }
+    url[start..end].clone()
+}
+
+priv fn json_str(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+struct ExtSpan { text: str, marks: u64, href: str }
+
+struct ExtPic { src: str, width: i64, height: i64, alt: str }
+
+struct Extractor {
+    base: str, strip_chrome: bool,
+    skip_title: str = "",
+    pics: Vec<ExtPic> = [],
+    omit_video: u64 = 0, omit_audio: u64 = 0, omit_iframe: u64 = 0,
+    omit_canvas: u64 = 0, omit_svg: u64 = 0, omit_editable: u64 = 0, omit_script: u64 = 0,
+    block_seq: u64 = 0
+}
+
+priv fn Extractor.next_id(mut ex: Extractor) -> str {
+    ex.block_seq += 1
+    "p${ex.block_seq}"
+}
+
+priv fn push_ext_span(mut spans: Vec<ExtSpan>, text: str, marks: u64, href: str) {
+    if text.is_empty() { return }
+    let last_ends_space = spans.is_empty() || spans[spans.len() - 1].text.ends_with(" ") || spans[spans.len() - 1].text.ends_with("\n")
+    let t = if text.starts_with(" ") && last_ends_space { text[1..].clone() } else { text.clone() }
+    if t.is_empty() { return }
+    if !spans.is_empty() {
+        let last = spans.len() - 1
+        if spans[last].marks == marks && spans[last].href == href {
+            spans[last].text.push(t)
+            return
+        }
+    }
+    spans.push(ExtSpan { text: t, marks, href: href.clone() })
+}
+
+priv fn emit_spans_json(mut out: std.bytes.Bytes, spans: [ExtSpan]) {
+    out.push_byte('[')
+    for i in 0..spans.len() {
+        if i > 0 { out.push_byte(',') }
+        let sp = spans[i]
+        out.push_str("{\"t\":")
+        json_str(mut out, sp.text)
+        if sp.marks != 0 {
+            out.push_str(",\"m\":[")
+            let first = true
+            let pairs: [(u64, str); 7] = [
+                (STRONG, "strong"), (EM, "em"), (CODE, "code"), (SUB, "sub"),
+                (SUP, "sup"), (MARK, "mark"), (STRIKE, "strike")
+            ]
+            for p in pairs {
+                if sp.marks & p.0 != 0 {
+                    if !first { out.push_byte(',') }
+                    json_str(mut out, p.1)
+                    first = false
+                }
+            }
+            out.push_byte(']')
+        }
+        if !sp.href.is_empty() {
+            out.push_str(",\"h\":")
+            json_str(mut out, sp.href)
+        }
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+}
+
+priv fn tag_mark(tag: str) -> u64 {
+    if tag == "b" || tag == "strong" { return STRONG }
+    if tag == "i" || tag == "em" || tag == "cite" || tag == "var" || tag == "dfn" { return EM }
+    if tag == "code" || tag == "kbd" || tag == "samp" || tag == "tt" { return CODE }
+    if tag == "sub" { return SUB }
+    if tag == "sup" { return SUP }
+    if tag == "mark" { return MARK }
+    if tag == "s" || tag == "del" || tag == "strike" { return STRIKE }
+    0
+}
+
+priv fn parse_dim(node: WebNode, name: str) -> i64 {
+    match node.attr(name) {
+        .Some(v) => std.num.parse_i64(v.trim()) ?? 0,
+        .None => 0
+    }
+}
+
+priv fn collect_inline(nodes: [WebNode], idx: u64, marks: u64, href: str, base: str, mut spans: Vec<ExtSpan>) {
+    let node = nodes[idx]
+    if node.tag == "#text" {
+        let s = std.bytes.Bytes.with_capacity(node.text.len())
+        let sp = false
+        for k in 0..node.text.len() {
+            let b = node.text.byte(k)
+            if is_ws(b) { if !sp { s.push_byte(32); sp = true } }
+            else { s.push_byte(b); sp = false }
+        }
+        push_ext_span(mut spans, std.text.from_utf8_lossy(s), marks, href)
+        return
+    }
+    if node.hidden || node.opacity_zero || node.tag == "script" || node.tag == "style" { return }
+    if node.tag == "br" {
+        if !spans.is_empty() {
+            let last = spans.len() - 1
+            spans[last].text = "${spans[last].text.trim_end()}\n"
+        }
+        return
+    }
+    let next_m = marks | tag_mark(node.tag)
+    let next_h = href.clone()
+    if node.tag == "a" {
+        if node.attr("href") is .Some(raw) {
+            if resolve_web_url(base, raw) is .Some(u) { next_h = u }
+        }
+    }
+    if node.tag == "q" { push_ext_span(mut spans, "\u{201C}", marks, href) }
+    for c in node.children { collect_inline(nodes, c, next_m, next_h, base, mut spans) }
+    if node.tag == "q" { push_ext_span(mut spans, "\u{201D}", marks, href) }
+}
+
+priv fn finish_spans(mut spans: Vec<ExtSpan>) -> bool {
+    if !spans.is_empty() {
+        let last = spans.len() - 1
+        spans[last].text = spans[last].text.trim_end()
+        if spans[last].text.is_empty() { spans.truncate(last) }
+    }
+    for sp in spans { if !sp.text.trim().is_empty() { return true } }
+    false
+}
+
+priv fn extract_code_lang(nodes: [WebNode], idx: u64) -> str {
+    let cls = nodes[idx].attr("class") ?? ""
+    for c in nodes[idx].children {
+        if nodes[c].tag == "code" {
+            if nodes[c].attr("class") is .Some(cc) { cls = "$cls $cc" }
+        }
+    }
+    for prefix in ["language-", "lang-", "highlight-source-"] {
+        let at = std.bytes.find(cls, 0, cls.len(), prefix)
+        if at < cls.len() {
+            let start = at + prefix.len()
+            let end = start
+            while end < cls.len() && !is_ws(cls.byte(end)) { end += 1 }
+            if end > start { return cls[start..end].clone() }
+        }
+    }
+    ""
+}
+
+priv fn Extractor.emit_blocks(mut ex: Extractor, nodes: [WebNode], parent: u64, depth: u64,
+                              mut out: std.bytes.Bytes, mut wrote: bool) {
+    if depth > 14 { return }
+    let spans = Vec.new<ExtSpan>()
+    for c in nodes[parent].children {
+        ex.walk_node(nodes, c, depth, 0, "", mut spans, mut out, mut wrote)
+    }
+    ex.flush_para(mut spans, mut out, mut wrote)
+}
+
+priv fn Extractor.flush_para(mut ex: Extractor, mut spans: Vec<ExtSpan>, mut out: std.bytes.Bytes, mut wrote: bool) {
+    if finish_spans(mut spans) {
+        if wrote { out.push_byte(',') }
+        out.push_str("{\"id\":")
+        json_str(mut out, ex.next_id())
+        out.push_str(",\"kind\":\"paragraph\",\"spans\":")
+        emit_spans_json(mut out, spans)
+        out.push_byte('}')
+        wrote = true
+    }
+    spans.clear()
+}
+
+priv fn Extractor.emit_figure(mut ex: Extractor, nodes: [WebNode], img: u64, cap: Option<u64>,
+                              mut out: std.bytes.Bytes, mut wrote: bool) {
+    let w = parse_dim(nodes[img], "width")
+    let h = parse_dim(nodes[img], "height")
+    if (w > 0 && w < 48) || (h > 0 && h < 48) { return }
+    let rw = if w > 0 { w } else { 300i64 }
+    let rh = if h > 0 { h } else { 200i64 }
+    let alt = (nodes[img].attr("alt") ?? "").trim()
+    let raw_src = nodes[img].attr("src") ?? ""
+    let pic_id: Option<u64> = .None
+    if resolve_web_url(ex.base, raw_src) is .Some(url) {
+        if is_http_url(url) {
+            pic_id = .Some(ex.pics.len())
+            ex.pics.push(ExtPic { src: url, width: rw, height: rh, alt: alt.clone() })
+        }
+    }
+    if wrote { out.push_byte(',') }
+    out.push_str("{\"id\":")
+    json_str(mut out, ex.next_id())
+    out.push_str(",\"kind\":\"figure\",\"image\":{\"width\":")
+    out.push_i64(rw)
+    out.push_str(",\"height\":")
+    out.push_i64(rh)
+    out.push_str(",\"alt\":")
+    json_str(mut out, alt)
+    if pic_id is .Some(pid) {
+        out.push_str(",\"id\":")
+        out.push_u64(pid)
+    }
+    out.push_byte('}')
+    if cap is .Some(cap_idx) {
+        let cspans = Vec.new<ExtSpan>()
+        collect_inline(nodes, cap_idx, 0, "", ex.base, mut cspans)
+        if finish_spans(mut cspans) {
+            out.push_str(",\"spans\":")
+            emit_spans_json(mut out, cspans)
+        }
+    }
+    out.push_byte('}')
+    wrote = true
+}
+
+priv fn Extractor.emit_table(mut ex: Extractor, nodes: [WebNode], tbl: u64,
+                             mut out: std.bytes.Bytes, mut wrote: bool) {
+    if nodes[tbl].attr("role") is .Some(r) && to_lower(r) == "presentation" { return }
+    let rows = Vec.new<u64>()
+    let cap: Option<u64> = .None
+    for c in nodes[tbl].children {
+        let t = nodes[c].tag
+        if t == "tr" && !nodes[c].hidden { rows.push(c) }
+        else if t == "caption" { cap = .Some(c) }
+        else if t == "thead" || t == "tbody" || t == "tfoot" {
+            for r in nodes[c].children { if nodes[r].tag == "tr" && !nodes[r].hidden { rows.push(r) } }
+        }
+    }
+    let max_cols = 0u64
+    for r in rows {
+        let cols = 0u64
+        for cell in nodes[r].children {
+            if (nodes[cell].tag == "td" || nodes[cell].tag == "th") && !nodes[cell].hidden { cols += 1 }
+        }
+        if cols > max_cols { max_cols = cols }
+    }
+    if max_cols < 2 || max_cols > 64 || rows.is_empty() { return }
+    if wrote { out.push_byte(',') }
+    out.push_str("{\"id\":")
+    json_str(mut out, ex.next_id())
+    out.push_str(",\"kind\":\"table\"")
+    if cap is .Some(cap_idx) {
+        let cspans = Vec.new<ExtSpan>()
+        collect_inline(nodes, cap_idx, 0, "", ex.base, mut cspans)
+        if finish_spans(mut cspans) {
+            out.push_str(",\"spans\":")
+            emit_spans_json(mut out, cspans)
+        }
+    }
+    out.push_str(",\"rows\":[")
+    let r_wrote = false
+    for r in rows {
+        let cells = Vec.new<u64>()
+        for cell in nodes[r].children {
+            if (nodes[cell].tag == "td" || nodes[cell].tag == "th") && !nodes[cell].hidden { cells.push(cell) }
+        }
+        if cells.is_empty() { continue }
+        if r_wrote { out.push_byte(',') }
+        out.push_byte('[')
+        for ci in 0..cells.len() {
+            if ci > 0 { out.push_byte(',') }
+            let cell = cells[ci]
+            let cspans = Vec.new<ExtSpan>()
+            collect_inline(nodes, cell, 0, "", ex.base, mut cspans)
+            let _ = finish_spans(mut cspans)
+            out.push_str("{\"spans\":")
+            emit_spans_json(mut out, cspans)
+            if nodes[cell].tag == "th" { out.push_str(",\"header\":true") }
+            let cs = parse_dim(nodes[cell], "colspan")
+            if cs > 1 && cs <= 64 { out.push_str(",\"colspan\":"); out.push_i64(cs) }
+            let rs = parse_dim(nodes[cell], "rowspan")
+            if rs > 1 && rs <= 1000 { out.push_str(",\"rowspan\":"); out.push_i64(rs) }
+            out.push_byte('}')
+        }
+        out.push_byte(']')
+        r_wrote = true
+    }
+    out.push_str("]}")
+    wrote = true
+}
+
+priv fn Extractor.walk_node(mut ex: Extractor, nodes: [WebNode], idx: u64, depth: u64,
+                            marks: u64, href: str, mut spans: Vec<ExtSpan>,
+                            mut out: std.bytes.Bytes, mut wrote: bool) {
+    if depth > 14 { return }
+    let node = nodes[idx]
+    if node.tag == "#text" {
+        let s = std.bytes.Bytes.with_capacity(node.text.len())
+        let sp = false
+        for k in 0..node.text.len() {
+            let b = node.text.byte(k)
+            if is_ws(b) { if !sp { s.push_byte(32); sp = true } }
+            else { s.push_byte(b); sp = false }
+        }
+        push_ext_span(mut spans, std.text.from_utf8_lossy(s), marks, href)
+        return
+    }
+    if is_editable(node) { ex.omit_editable += 1; return }
+    if is_gone(nodes, idx, ex.strip_chrome) { return }
+    let tag = node.tag
+    if tag == "br" {
+        if !spans.is_empty() {
+            let last = spans.len() - 1
+            spans[last].text = "${spans[last].text.trim_end()}\n"
+        }
+        return
+    }
+    if tag == "img" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        ex.emit_figure(nodes, idx, .None, mut out, mut wrote)
+        return
+    }
+    if tag == "video" { ex.omit_video += 1; return }
+    if tag == "audio" { ex.omit_audio += 1; return }
+    if tag == "iframe" || tag == "frame" || tag == "object" || tag == "embed" { ex.omit_iframe += 1; return }
+    if tag == "canvas" { ex.omit_canvas += 1; return }
+    if tag == "svg" {
+        if parse_dim(node, "width") > 80 || parse_dim(node, "height") > 80 { ex.omit_svg += 1 }
+        return
+    }
+    if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        let hspans = Vec.new<ExtSpan>()
+        collect_inline(nodes, idx, 0, "", ex.base, mut hspans)
+        if finish_spans(mut hspans) {
+            let lvl = (tag.byte(1) - '0').to_u64()
+            if !wrote && lvl == 1 && !ex.skip_title.is_empty() && plain_text(nodes, idx) == ex.skip_title {
+                ex.skip_title = ""
+                return
+            }
+            if wrote { out.push_byte(',') }
+            out.push_str("{\"id\":")
+            json_str(mut out, ex.next_id())
+            out.push_str(",\"kind\":\"heading\",\"level\":")
+            out.push_u64(lvl)
+            out.push_str(",\"spans\":")
+            emit_spans_json(mut out, hspans)
+            out.push_byte('}')
+            wrote = true
+        }
+        return
+    }
+    if tag == "pre" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        let raw = std.bytes.Bytes.new()
+        raw_text(nodes, idx, mut raw)
+        let raw_code = std.text.from_utf8_lossy(raw)
+        let code_text = if raw_code.ends_with("\n") { raw_code[..raw_code.len() - 1].clone() } else { raw_code }
+        let lang = extract_code_lang(nodes, idx)
+        if wrote { out.push_byte(',') }
+        out.push_str("{\"id\":")
+        json_str(mut out, ex.next_id())
+        out.push_str(",\"kind\":\"code\",\"text\":")
+        json_str(mut out, code_text)
+        if !lang.is_empty() {
+            out.push_str(",\"language\":")
+            json_str(mut out, lang)
+        }
+        out.push_byte('}')
+        wrote = true
+        return
+    }
+    if tag == "hr" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        if wrote { out.push_byte(',') }
+        out.push_str("{\"id\":")
+        json_str(mut out, ex.next_id())
+        out.push_str(",\"kind\":\"rule\"}")
+        wrote = true
+        return
+    }
+    if tag == "blockquote" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        let inner = std.bytes.Bytes.new()
+        let inner_wrote = false
+        ex.emit_blocks(nodes, idx, depth + 1, mut inner, mut inner_wrote)
+        if inner_wrote {
+            if wrote { out.push_byte(',') }
+            out.push_str("{\"id\":")
+            json_str(mut out, ex.next_id())
+            out.push_str(",\"kind\":\"quote\",\"blocks\":[")
+            out.push_bytes(inner)
+            out.push_str("]}")
+            wrote = true
+        }
+        return
+    }
+    if tag == "ul" || tag == "ol" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        let inner = std.bytes.Bytes.new()
+        let items_wrote = false
+        for li in nodes[idx].children {
+            if nodes[li].tag != "li" || is_gone(nodes, li, ex.strip_chrome) { continue }
+            let lead = Vec.new<ExtSpan>()
+            let sub = std.bytes.Bytes.new()
+            let sub_wrote = false
+            for lc in nodes[li].children {
+                if nodes[lc].tag == "ul" || nodes[lc].tag == "ol" || nodes[lc].tag == "blockquote" || nodes[lc].tag == "pre" {
+                    let dummy = Vec.new<ExtSpan>()
+                    ex.walk_node(nodes, lc, depth + 2, 0, "", mut dummy, mut sub, mut sub_wrote)
+                } else {
+                    collect_inline(nodes, lc, 0, "", ex.base, mut lead)
+                }
+            }
+            let has_lead = finish_spans(mut lead)
+            if !has_lead && !sub_wrote { continue }
+            if items_wrote { inner.push_byte(',') }
+            inner.push_str("{\"id\":")
+            json_str(mut inner, ex.next_id())
+            inner.push_str(",\"kind\":\"item\"")
+            if has_lead {
+                inner.push_str(",\"spans\":")
+                emit_spans_json(mut inner, lead)
+            }
+            if sub_wrote {
+                inner.push_str(",\"blocks\":[")
+                inner.push_bytes(sub)
+                inner.push_byte(']')
+            }
+            inner.push_byte('}')
+            items_wrote = true
+        }
+        if items_wrote {
+            if wrote { out.push_byte(',') }
+            out.push_str("{\"id\":")
+            json_str(mut out, ex.next_id())
+            out.push_str(",\"kind\":\"list\",\"ordered\":")
+            out.push_str(if tag == "ol" { "true" } else { "false" })
+            if tag == "ol" {
+                let start = parse_dim(node, "start")
+                if start > 0 {
+                    out.push_str(",\"start\":")
+                    out.push_i64(start)
+                }
+            }
+            out.push_str(",\"blocks\":[")
+            out.push_bytes(inner)
+            out.push_str("]}")
+            wrote = true
+        }
+        return
+    }
+    if tag == "figure" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        let img_idx: Option<u64> = .None
+        let cap_idx: Option<u64> = .None
+        for fc in nodes[idx].children {
+            if nodes[fc].tag == "img" && !nodes[fc].hidden { img_idx = .Some(fc) }
+            else if nodes[fc].tag == "figcaption" { cap_idx = .Some(fc) }
+        }
+        if img_idx is .Some(img) {
+            ex.emit_figure(nodes, img, cap_idx, mut out, mut wrote)
+            return
+        }
+    }
+    if tag == "table" {
+        ex.flush_para(mut spans, mut out, mut wrote)
+        ex.emit_table(nodes, idx, mut out, mut wrote)
+        return
+    }
+    let next_m = marks | tag_mark(tag)
+    let next_h = href.clone()
+    if tag == "a" {
+        if node.attr("href") is .Some(raw) {
+            if resolve_web_url(ex.base, raw) is .Some(u) { next_h = u }
+        }
+    }
+    if !node.inline_box { ex.flush_para(mut spans, mut out, mut wrote) }
+    if tag == "q" { push_ext_span(mut spans, "\u{201C}", marks, href) }
+    for c in node.children {
+        ex.walk_node(nodes, c, depth + 1, if node.inline_box { next_m } else { 0 }, next_h, mut spans, mut out, mut wrote)
+    }
+    if tag == "q" { push_ext_span(mut spans, "\u{201D}", marks, href) }
+    if !node.inline_box { ex.flush_para(mut spans, mut out, mut wrote) }
+}
+
+priv fn count_prose(nodes: [WebNode], idx: u64) -> u64 {
+    let node = nodes[idx]
+    if node.hidden || node.opacity_zero || is_skipped_tag(node.tag) || is_editable(node) { return 0 }
+    if node.tag == "p" || node.tag == "pre" || node.tag == "blockquote" || node.tag == "li" ||
+        node.tag == "td" || node.tag == "dd" || node.tag == "h1" || node.tag == "h2" || node.tag == "h3" {
+        let t = plain_text(nodes, idx)
+        if t.len() >= 25 { return t.len() }
+        return 0
+    }
+    let sum = 0u64
+    for c in node.children { sum += count_prose(nodes, c) }
+    sum
+}
+
+priv fn pick_article_root(nodes: [WebNode], body: u64) -> (u64, u64) {
+    let total = count_prose(nodes, body)
+    if total < 200 { return (body, total) }
+    let root = body
+    loop {
+        let next = 0u64
+        for c in nodes[root].children {
+            if nodes[c].tag == "#text" { continue }
+            if count_prose(nodes, c) * 10 >= total * 8 {
+                next = c
+                break
+            }
+        }
+        if next == 0 { break }
+        root = next
+    }
+    (root, total)
+}
+
+priv fn is_secret_field(nodes: [WebNode], idx: u64, label: str) -> str {
+    let node = nodes[idx]
+    let kind = to_lower(node.attr("type") ?? "")
+    let ac = to_lower(node.attr("autocomplete") ?? "")
+    let nm = to_lower(node.attr("name") ?? "")
+    let id = to_lower(node.attr("id") ?? "")
+    let ph = to_lower(node.attr("placeholder") ?? "")
+    let al = to_lower(node.attr("aria-label") ?? "")
+    let lbl = to_lower(label)
+    let all = " $nm $id $lbl $ph $al "
+    if kind == "password" || std.bytes.find(ac, 0, ac.len(), "password") < ac.len() { return "a password" }
+    for tok in ["password", "passphrase", "passcode", "passwd", " pwd ", "phrase"] {
+        if std.bytes.find(all, 0, all.len(), tok) < all.len() { return "a password" }
+    }
+    if std.bytes.find(ac, 0, ac.len(), "cc-") < ac.len() { return "payment card details" }
+    for tok in ["card number", "cardnumber", "card num", "cvc", "cvv", "expiry", "expir", "security code"] {
+        if std.bytes.find(all, 0, all.len(), tok) < all.len() { return "payment card details" }
+    }
+    if lbl == "number" && (std.bytes.find(all, 0, all.len(), "card") < all.len() || std.bytes.find(ac, 0, ac.len(), "cc") < ac.len()) {
+        return "payment card details"
+    }
+    if std.bytes.find(ac, 0, ac.len(), "one-time-code") < ac.len() { return "a one-time code" }
+    for tok in ["one time", "one-time", "otp", "2fa", "mfa", "totp", "verification code", " pin ", "enter the code"] {
+        if std.bytes.find(all, 0, all.len(), tok) < all.len() { return "a one-time code" }
+    }
+    if lbl == "code" || lbl == "pin" { return "a one-time code" }
+    ""
+}
+
+priv fn find_label_for(nodes: [WebNode], target: u64) -> (str, bool) {
+    let node = nodes[target]
+    // 1. Ancestor <label>
+    let p = node.parent
+    while p != 0 {
+        if nodes[p].tag == "label" {
+            let b = std.bytes.Bytes.new()
+            for c in nodes[p].children {
+                if c != target { raw_text(nodes, c, mut b) }
+            }
+            let t = collapse_ws(std.text.from_utf8_lossy(b))
+            if !t.is_empty() { return (t, false) }
+        }
+        p = nodes[p].parent
+    }
+    // 2. <label for="id">
+    if node.attr("id") is .Some(id) && !id.is_empty() {
+        for k in 1..nodes.len() {
+            if nodes[k].tag == "label" && (nodes[k].attr("for") ?? "") == id {
+                let t = plain_text(nodes, k)
+                if !t.is_empty() { return (t, false) }
+            }
+        }
+    }
+    // 3. Visible text / placeholder / value
+    if node.tag == "input" {
+        let kind = to_lower(node.attr("type") ?? "text")
+        if kind == "submit" || kind == "button" || kind == "reset" {
+            let v = (node.attr("value") ?? "").trim()
+            if !v.is_empty() { return (v, false) }
+            if kind == "submit" { return ("Submit", false) }
+        }
+        if node.attr("placeholder") is .Some(ph) && !ph.trim().is_empty() {
+            return (ph.trim(), false)
+        }
+    } else if node.tag != "select" && node.tag != "textarea" {
+        let t = plain_text(nodes, target)
+        if !t.is_empty() { return (t, false) }
+    } else if node.attr("placeholder") is .Some(ph) && !ph.trim().is_empty() {
+        return (ph.trim(), false)
+    }
+    // 4. Hidden/accessibility label
+    if node.attr("aria-label") is .Some(al) && !al.trim().is_empty() { return (al.trim(), true) }
+    if node.attr("title") is .Some(tt) && !tt.trim().is_empty() { return (tt.trim(), true) }
+    ("", true)
+}
+
+priv fn node_visible(nodes: [WebNode], idx: u64) -> bool {
+    let at = idx
+    while at != 0 {
+        if nodes[at].hidden || nodes[at].opacity_zero { return false }
+        at = nodes[at].parent
+    }
+    true
+}
+
+priv fn enclosing_form(nodes: [WebNode], idx: u64, form_ids: [u64]) -> i64 {
+    let at = nodes[idx].parent
+    while at != 0 {
+        if nodes[at].tag == "form" {
+            for fi in 0..form_ids.len() {
+                if form_ids[fi] == at { return fi.to_i64() }
+            }
+        }
+        at = nodes[at].parent
+    }
+    -1
+}
+
+priv fn push_web_omission(mut out: std.bytes.Bytes, name: str, count: u64, mut ow: bool) {
+    if count == 0 { return }
+    if ow { out.push_byte(',') }
+    out.push_str("{\"kind\":")
+    json_str(mut out, name)
+    out.push_str(",\"count\":")
+    out.push_u64(count)
+    out.push_byte('}')
+    ow = true
+}
+
+priv fn emit_web_doc(mut out: std.bytes.Bytes, title: str, blocks: [u8], ex: Extractor,
+                     byline: str, site_name: str, base_url: str, dir_rtl: bool) {
+    out.push_str("{\"ichor_document\":1,\"title\":")
+    json_str(mut out, title)
+    if !byline.is_empty() { out.push_str(",\"byline\":"); json_str(mut out, byline) }
+    if !site_name.is_empty() { out.push_str(",\"site\":"); json_str(mut out, site_name) }
+    if dir_rtl { out.push_str(",\"direction\":\"rtl\"") }
+    out.push_str(",\"source\":")
+    json_str(mut out, base_url)
+    out.push_str(",\"captured\":0,\"omitted\":[")
+    let ow = false
+    push_web_omission(mut out, "video", ex.omit_video, mut ow)
+    push_web_omission(mut out, "audio", ex.omit_audio, mut ow)
+    push_web_omission(mut out, "embedded page", ex.omit_iframe, mut ow)
+    push_web_omission(mut out, "canvas", ex.omit_canvas, mut ow)
+    push_web_omission(mut out, "drawing", ex.omit_svg, mut ow)
+    push_web_omission(mut out, "editable text", ex.omit_editable, mut ow)
+    out.push_str("],\"blocks\":[")
+    out.push_bytes(blocks)
+    out.push_str("]}")
+}
+
+/// Parses an untrusted UTF-8 HTML page (with `base_url`) into a JSON object containing:
+/// - `readable`, `sensitive`, `pictures`, `document` (cleaned PageDocument v1 for Reader/Recall/Research)
+/// - `full_document` (full PageDocument v1 for normal web browsing)
+/// - `forms`, `controls` (interactive links, buttons, inputs, textareas, selects, summaries)
+/// - `unsupported` (omission/unsupported-feature counts)
+pub fn extract_web_page(base_url: str, html: [u8]) -> std.bytes.Bytes fails { Refused } {
+    if html.len() > MAX_WEB_HTML { fail over_limit("HTML exceeds 4 MiB") }
+    let text = std.text.from_utf8_lossy(html)
+    let (nodes, _) = parse_web_html(text)
+    let body = find_body(nodes)
+    let (article_root, prose_len) = pick_article_root(nodes, body)
+    let readable = prose_len >= 700
+    let title_tag = find_title_tag(nodes)
+    let h1 = find_h1_text(nodes, article_root)
+    let og_title = find_meta(nodes, "og:title") ?? ""
+    let h1_prefix = h1[..h1.floor_char_boundary(std.num.min(30u64, h1.len()))]
+    let doc_title = if readable && !h1.is_empty() && std.bytes.find(title_tag, 0, title_tag.len(), h1_prefix) < title_tag.len() {
+        h1.clone()
+    } else if !og_title.is_empty() { og_title.clone() }
+    else if !title_tag.is_empty() { title_tag.clone() }
+    else if !h1.is_empty() { h1.clone() }
+    else { url_host(base_url) }
+
+    let page_title = if !title_tag.is_empty() { title_tag.clone() } else { doc_title.clone() }
+    let byline = find_meta(nodes, "author") ?? ""
+    let site_name = find_meta(nodes, "og:site_name") ?? url_host(base_url)
+    let dir_rtl = nodes[article_root].dir_rtl || nodes[body].dir_rtl
+
+    let ex = Extractor { base: base_url.clone(), strip_chrome: true, skip_title: doc_title.clone() }
+    let doc_blocks = std.bytes.Bytes.new()
+    let doc_wrote = false
+    ex.emit_blocks(nodes, article_root, 0, mut doc_blocks, mut doc_wrote)
+
+    let full_ex = Extractor { base: base_url.clone(), strip_chrome: false }
+    let full_blocks = std.bytes.Bytes.new()
+    let full_wrote = false
+    full_ex.emit_blocks(nodes, body, 0, mut full_blocks, mut full_wrote)
+
+    // Detect sensitive fields & gather forms and controls
+    let sensitive = false
+    let form_nodes = Vec.new<u64>()
+    let script_count = 0u64
+    for k in 1..nodes.len() {
+        if nodes[k].tag == "form" { form_nodes.push(k) }
+        if nodes[k].tag == "script" { script_count += 1 }
+        if nodes[k].tag == "input" && node_visible(nodes, k) {
+            let kind = to_lower(nodes[k].attr("type") ?? "text")
+            let ac = to_lower(nodes[k].attr("autocomplete") ?? "")
+            if kind == "password" || std.bytes.find(ac, 0, ac.len(), "cc-") < ac.len() ||
+                std.bytes.find(ac, 0, ac.len(), "one-time-code") < ac.len() {
+                sensitive = true
+            }
+        }
+    }
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"readable\":")
+    out.push_str(if readable { "true" } else { "false" })
+    out.push_str(",\"sensitive\":")
+    out.push_str(if sensitive { "true" } else { "false" })
+    out.push_str(",\"page_title\":")
+    json_str(mut out, page_title)
+
+    out.push_str(",\"pictures\":[")
+    for pi in 0..ex.pics.len() {
+        if pi > 0 { out.push_byte(',') }
+        let p = ex.pics[pi]
+        out.push_str("{\"src\":")
+        json_str(mut out, p.src)
+        out.push_str(",\"width\":")
+        out.push_i64(p.width)
+        out.push_str(",\"height\":")
+        out.push_i64(p.height)
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+
+    out.push_str(",\"document\":")
+    emit_web_doc(mut out, doc_title, doc_blocks, ex, byline, site_name, base_url, dir_rtl)
+
+    out.push_str(",\"full_document\":")
+    emit_web_doc(mut out, page_title, full_blocks, full_ex, byline, site_name, base_url, dir_rtl)
+
+    // Forms
+    out.push_str(",\"forms\":[")
+    for fi in 0..form_nodes.len() {
+        if fi > 0 { out.push_byte(',') }
+        let fn_node = nodes[form_nodes[fi]]
+        let action = fn_node.attr("action") ?? ""
+        let method = to_lower(fn_node.attr("method") ?? "get")
+        out.push_str("{\"id\":")
+        out.push_u64(fi)
+        out.push_str(",\"action\":")
+        if !action.is_empty() && resolve_web_url(base_url, action) is .Some(resolved) {
+            json_str(mut out, resolved)
+        } else {
+            json_str(mut out, base_url)
+        }
+        out.push_str(",\"method\":")
+        json_str(mut out, if method == "post" { "POST" } else { "GET" })
+        out.push_str(",\"target\":")
+        json_str(mut out, fn_node.attr("target") ?? "")
+        out.push_str(",\"novalidate\":")
+        out.push_str(if fn_node.has_attr("novalidate") { "true" } else { "false" })
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+
+    // Interactive Controls
+    out.push_str(",\"controls\":[")
+    let cw = false
+    let cid = 0u64
+    for k in 1..nodes.len() {
+        let node = nodes[k]
+        let tag = node.tag
+        let role = to_lower(node.attr("role") ?? "")
+        let is_ctrl = tag == "a" || tag == "button" || tag == "input" || tag == "textarea" ||
+            tag == "select" || tag == "summary" || role == "button" || role == "link" ||
+            role == "tab" || role == "menuitem" || role == "checkbox" || role == "switch"
+        if !is_ctrl { continue }
+        if tag == "a" && !node.has_attr("href") { continue }
+        cid += 1
+        let vis = node_visible(nodes, k)
+        let (lbl, hidden_lbl) = find_label_for(nodes, k)
+        let kind = if tag == "input" { to_lower(node.attr("type") ?? "text") }
+                   else if tag == "button" { to_lower(node.attr("type") ?? "submit") }
+                   else { tag.clone() }
+        let fidx = enclosing_form(nodes, k, form_nodes)
+        let secret = if tag == "input" || tag == "textarea" || tag == "select" { is_secret_field(nodes, k, lbl) } else { "" }
+        let val = if tag == "textarea" { plain_text(nodes, k) } else { node.attr("value") ?? "" }
+        let href = ""
+        if tag == "a" {
+            if node.attr("href") is .Some(raw) { href = resolve_web_url(base_url, raw) ?? raw }
+        }
+        if cw { out.push_byte(',') }
+        out.push_str("{\"id\":")
+        out.push_u64(cid)
+        out.push_str(",\"tag\":")
+        json_str(mut out, tag)
+        out.push_str(",\"type\":")
+        json_str(mut out, kind)
+        out.push_str(",\"name\":")
+        json_str(mut out, node.attr("name") ?? "")
+        out.push_str(",\"elem_id\":")
+        json_str(mut out, node.attr("id") ?? "")
+        out.push_str(",\"label\":")
+        json_str(mut out, lbl)
+        out.push_str(",\"hidden_label\":")
+        out.push_str(if hidden_lbl { "true" } else { "false" })
+        out.push_str(",\"placeholder\":")
+        json_str(mut out, node.attr("placeholder") ?? "")
+        out.push_str(",\"value\":")
+        json_str(mut out, val)
+        out.push_str(",\"checked\":")
+        out.push_str(if node.has_attr("checked") { "true" } else { "false" })
+        out.push_str(",\"disabled\":")
+        out.push_str(if node.has_attr("disabled") || (node.attr("aria-disabled") ?? "") == "true" { "true" } else { "false" })
+        out.push_str(",\"readonly\":")
+        out.push_str(if node.has_attr("readonly") { "true" } else { "false" })
+        out.push_str(",\"required\":")
+        out.push_str(if node.has_attr("required") { "true" } else { "false" })
+        out.push_str(",\"autofocus\":")
+        out.push_str(if node.has_attr("autofocus") { "true" } else { "false" })
+        out.push_str(",\"visible\":")
+        out.push_str(if vis { "true" } else { "false" })
+        out.push_str(",\"form\":")
+        out.push_i64(fidx)
+        out.push_str(",\"href\":")
+        json_str(mut out, href)
+        out.push_str(",\"target\":")
+        json_str(mut out, node.attr("target") ?? "")
+        out.push_str(",\"download\":")
+        out.push_str(if node.has_attr("download") { "true" } else { "false" })
+        out.push_str(",\"role\":")
+        json_str(mut out, role)
+        out.push_str(",\"secret\":")
+        json_str(mut out, secret)
+        out.push_str(",\"options\":[")
+        if tag == "select" {
+            let ow = false
+            for opt in nodes[k].children {
+                if nodes[opt].tag != "option" { continue }
+                if ow { out.push_byte(',') }
+                let ot = plain_text(nodes, opt)
+                let ov = nodes[opt].attr("value") ?? ot.clone()
+                out.push_str("{\"text\":")
+                json_str(mut out, ot)
+                out.push_str(",\"value\":")
+                json_str(mut out, ov)
+                out.push_str(",\"disabled\":")
+                out.push_str(if nodes[opt].has_attr("disabled") { "true" } else { "false" })
+                out.push_str(",\"selected\":")
+                out.push_str(if nodes[opt].has_attr("selected") { "true" } else { "false" })
+                out.push_byte('}')
+                ow = true
+            }
+        }
+        out.push_str("]}")
+        cw = true
+    }
+    out.push_byte(']')
+
+    out.push_str(",\"scripts\":")
+    out.push_u64(script_count)
+    out.push_byte('}')
+    out
+}

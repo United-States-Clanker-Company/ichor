@@ -18,8 +18,15 @@ for page in "$app"/Resources/Examples/*.html; do
 done
 echo "Bundled sample pages rendered"
 
+# Verify Metal GPU rendering matches Bloodletter's CPU software renderer bit-for-bit.
+xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O \
+    $(find apps/desktop/macOS -name '*.swift' ! -name Ichor.swift) \
+    tests/visual/document/verify_metal_parity.swift -o "$work/metal_parity"
+"$work/metal_parity" "$app/MacOS/BloodletterReader" "$app/MacOS/Bloodletter" "$app/Resources/Fonts" tests/visual/document/corpus examples
+echo "Metal GPU vs Bloodletter CPU parity passed"
+
 # Independent suites share the machine. Each writes its own log.
-start() { name=$1; shift; ("$@" > "$work/$name.log" 2>&1; echo $? > "$work/$name.status") & }
+start() { name=$1; shift; (set +e; "$@" > "$work/$name.log" 2>&1; echo $? > "$work/$name.status") & }
 start unit tests/unit/run.sh
 start intelligence tests/intelligence/run.sh
 start reader python3 -B tests/integration/test_reader.py "$app/MacOS/BloodletterReader"

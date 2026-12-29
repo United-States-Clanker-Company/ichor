@@ -1,17 +1,19 @@
 namespace desktop
 
-// Render reads one local page on stdin.
+// Render reads one local page on stdin (P6 PPM software reference).
+// Scene reads one local page on stdin and emits a BLSC binary retained scene for Metal.
 // Compose reads selected passages. Deliver reads the exact bytes compose returned.
 @derive(Copy)
 priv enum Action {
-    Render, Compose { provider: ichor.Plugin }, Deliver { provider: ichor.Plugin }
+    Render, Scene, Compose { provider: ichor.Plugin }, Deliver { provider: ichor.Plugin }
 }
 
 priv fn action(args: [str]) -> Action fails { ichor.Invalid } {
     if args.len() == 2 && args[0] == "render" { return .Render }
+    if args.len() == 2 && args[0] == "scene" { return .Scene }
     if args.len() == 2 && args[0] == "compose" { return .Compose { provider: ichor.plugin(args[1])? } }
     if args.len() == 3 && args[0] == "deliver" { return .Deliver { provider: ichor.plugin(args[1])? } }
-    fail ichor.Invalid { reason: "expected render WIDTH, compose PROVIDER or deliver PROVIDER DIGEST" }
+    fail ichor.Invalid { reason: "expected render WIDTH, scene WIDTH, compose PROVIDER or deliver PROVIDER DIGEST" }
 }
 
 priv fn input_limit(a: Action) -> u64 {
@@ -36,6 +38,10 @@ priv fn respond(args: [str], input: str) -> Vec<u8>
         .Render => {
             let l = lay_out(args[1], input)?
             bloodletter.rasterize(bloodletter.display_list(l.page, l.height), l.width, l.height)
+        }
+        .Scene => {
+            let l = lay_out(args[1], input)?
+            bloodletter.display_list_gpu_scene(bloodletter.display_list(l.page, l.height), l.width, l.height)
         }
         .Compose { provider } => std.bytes.of_str(provider.compose(input)?),
         .Deliver { provider } => std.bytes.of_str(provider.deliver_reviewed(input, args[2])?)

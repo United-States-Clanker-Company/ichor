@@ -1,5 +1,6 @@
+import CoreGraphics
+import Foundation
 import Observation
-import WebKit
 
 @MainActor @Observable final class Tab: Identifiable {
     /// Web content exists only in `.web`, so a resting tab cannot hold a page and a live one cannot lack it.
@@ -15,23 +16,18 @@ import WebKit
     private var position = 0
     private var page: LocalPage?
     private var savedTitle = ""
-    /// Changes whenever content is replaced. Work started for an older value must be dropped.
     private(set) var revision = UUID()
     private(set) var content: Content = .start
-    /// Shown while a resting tab's page comes back. It is a picture, not the page.
     private(set) var preview: CGImage?
     private(set) var isVisible = false
-    /// Kept per tab, so moving focus redraws two rows instead of the whole list. `Browser` alone sets it.
     var isFocused = false
-    /// Shown instead of the page. The page stays behind it.
     var reader: ReaderPage? { didSet { if reader !== oldValue { oldValue?.close() } } }
     private(set) var lastActive = Date.now
     var zoom = 100
     var pinned = false
     var group: UUID?
     var keptAwake = false
-    /// Local files the user chose to open with WebKit.
-    @ObservationIgnored private var webFiles = Set<URL>()
+    var localScrollY: Double = 0
     @ObservationIgnored var stateIsStale = true
     @ObservationIgnored private var lastCrash = Date.distantPast
 
@@ -40,12 +36,14 @@ import WebKit
         self.context = context
     }
 
-    init(context: WebContext, window configuration: WKWebViewConfiguration) {
+    init(context: WebContext, blankPage: Bool) {
         id = UUID()
         self.context = context
-        let page = WebPage(.window(configuration), context: context)
-        history = [page.url]
-        content = .web(page)
+        if blankPage {
+            let page = WebPage(.blank, context: context)
+            history = [page.url]
+            content = .web(page)
+        }
     }
 
     init(context: WebContext, record: TabRecord) {
@@ -91,7 +89,7 @@ import WebKit
     var title: String {
         if let reader, !reader.document.title.isEmpty { return reader.document.title }
         if let web {
-            if web.failure == nil && !web.title.isEmpty { return web.title }
+            if !web.title.isEmpty { return web.title }
             return web.url.host ?? web.url.absoluteString
         }
         if isResting && !savedTitle.isEmpty { return savedTitle }
@@ -123,7 +121,6 @@ import WebKit
         stateIsStale = true
     }
 
-    /// The state to save when it changed since the last call.
     func takeState() -> Library.SavedState {
         guard stateIsStale else { return .unchanged }
         stateIsStale = false
@@ -135,7 +132,6 @@ import WebKit
         }
     }
 
-    /// Releases live content if nothing happened since `revision` was read.
     @discardableResult
     func suspend(at revision: UUID) -> Bool {
         guard revision == self.revision, lifecycle.canBecome(.suspended), url != nil else { return false }
@@ -149,20 +145,20 @@ import WebKit
         return true
     }
 
-    /// Drops the in-memory state once it is on disk.
     func archive() {
         guard lifecycle.canBecome(.archived), !stateIsStale else { return }
         replace(.archived)
     }
 
-    /// Hidden tabs wake only for `reading`. A tab hidden again before its state arrived stays at rest.
     func wake(at revision: UUID, state: Data?, reading: Bool = false) {
         guard revision == self.revision, isResting, isVisible || reading else { return }
         guard let url = history[position] else { return replace(.start) }
-        if url.isFileURL && !webFiles.contains(url) {
+        if url.isFileURL {
             replace(.loading)
         } else {
-            replace(.web(WebPage(state.map { .session($0, url) } ?? .address(url), context: context)))
+            let page = WebPage(state.map { .session($0, url) } ?? .address(url), context: context)
+            replace(.web(page))
+            page.start()
         }
     }
 
@@ -170,8 +166,6 @@ import WebKit
         if revision == self.revision && isVisible || image == nil { preview = image }
     }
 
-    /// After its process died, a visible page reloads at the same place and a hidden one rests until it is shown.
-    /// A page that dies again right away stays down until the user asks for it.
     func recover() {
         guard let web else { return }
         let again = Date.now.timeIntervalSince(lastCrash) < 60
@@ -181,39 +175,44 @@ import WebKit
         savedTitle = title
         history[position] = url
         web.close()
-        replace(isVisible ? .web(WebPage(state.map { .session($0, url) } ?? .address(url), context: context)) : .suspended(state))
+        if isVisible {
+            let next = WebPage(state.map { .session($0, url) } ?? .address(url), context: context)
+            replace(.web(next))
+            next.start()
+        } else {
+            replace(.suspended(state))
+        }
         stateIsStale = true
     }
 
     func close() {
+        if let f = frame { MetalContext.shared.atlas.evict(session: f.id) }
         web?.close()
         replace(.start)
     }
 
     private func replace(_ next: Content) {
+        if let f = frame { MetalContext.shared.atlas.evict(session: f.id) }
         reader = nil
         revision = UUID()
+        localScrollY = 0
         content = next
     }
 
     // MARK: Navigation
 
-    // Keep WebKit's live history while browsing, then save its URLs when leaving the view.
     private func saveWebHistory() {
         guard let web else { return }
-        let list = web.view.backForwardList
-        let back = list.backList.map(\.url)
-        let forward = list.forwardList.map(\.url)
-        // Following a link branches away from any previously saved forward entries.
+        let back = web.backStack.map(\.url)
+        let forward = web.forwardStack.map(\.url)
         let end = web.hasHistory ? history.count : position + 1
-        history.replaceSubrange(position..<end, with: back + [list.currentItem?.url ?? web.url] + forward)
+        history.replaceSubrange(position..<end, with: back + [web.url] + forward)
         position += back.count
     }
 
     func visit(_ target: URL?) {
         if url == target { reload(); return }
-        if let web, let target, target.isWebAddress, !web.loading,
-           web.failure == nil, web.view.backForwardList.currentItem != nil {
+        if let web, let target, target.isWebAddress, !web.loading, web.failure == nil {
             reader = nil
             web.load(target)
             return
@@ -235,7 +234,7 @@ import WebKit
     }
 
     func forward() {
-        if let web, web.canGoForward { web.view.goForward(); return }
+        if let web, web.canGoForward { _ = web.forward(); return }
         guard canGoForward else { return }
         saveWebHistory()
         position += 1
@@ -246,34 +245,34 @@ import WebKit
         if let web { web.reload() } else { showCurrent() }
     }
 
-    func openWithWebKit() {
-        guard let url = history[position], url.isFileURL else { return }
-        webFiles.insert(url)
-        showCurrent()
-    }
-
     private func showCurrent() {
         web?.close()
         page = nil
         preview = nil
         stateIsStale = true
         guard let target = history[position] else { return replace(.start) }
-        replace(target.isFileURL && !webFiles.contains(target) ? .loading : .web(WebPage(.address(target), context: context)))
+        if target.isFileURL {
+            replace(.loading)
+        } else {
+            let page = WebPage(.address(target), context: context)
+            replace(.web(page))
+            page.start()
+        }
     }
 
     func render(width: Int, using renderer: Renderer) async {
         guard let url, url.isFileURL, web == nil, !isResting else { return }
         let current = revision
         do {
-            if frame?.image.width == width { return }
-            if page != nil { try await Task.sleep(for: .milliseconds(90)) }
+            if frame?.width == width { return }
+            if page != nil { try await Task.sleep(for: .milliseconds(60)) }
             let snapshot: LocalPage
             if let page { snapshot = page } else { snapshot = try await LocalPage.read(url) }
             guard !Task.isCancelled, current == revision else { return }
             page = snapshot
-            let image = try await renderer.render(snapshot.bytes, width: width)
+            let scene = try await renderer.scene(snapshot.bytes, width: width)
             guard !Task.isCancelled, current == revision else { return }
-            content = .ready(Frame(page: snapshot, image: image))
+            content = .ready(Frame(page: snapshot, scene: scene))
         } catch {
             guard !Task.isCancelled, current == revision else { return }
             content = .failed(error.localizedDescription)

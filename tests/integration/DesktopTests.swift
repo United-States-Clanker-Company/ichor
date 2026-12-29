@@ -1,6 +1,6 @@
 import AVFoundation
-import SwiftUI
-import WebKit
+import AppKit
+import Foundation
 
 @main
 struct DesktopTests {
@@ -10,7 +10,7 @@ struct DesktopTests {
               let provider = CGDataProvider(url: url as CFURL),
               CGFont(provider)?.postScriptName as String? == "GrenzeGotisch-Regular"
         else { fatalError("Missing or incorrect Grenze Gotisch font in app bundle") }
-        for name in ["Mark", "Pass", "field", "solar", "orbit", "ChatGPT"] {
+        for name in ["Mark", "Pass", "field", "solar", "orbit"] {
             guard let image = app.image(forResource: name),
                   image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil
             else { fatalError("Cannot load bundled artwork \(name)") }
@@ -74,7 +74,9 @@ struct DesktopTests {
         guard let web = tab.web else { fatalError("Web history lost") }
         web.start()
         try await waitFor("First", "/first")
-        _ = try await web.view.evaluateJavaScript("document.links[0].click(); true")
+        guard let nextHref = web.extracted?.controls.first(where: { $0.tag == "a" && !$0.href.isEmpty })?.href,
+              let nextURL = URL(string: nextHref) else { fatalError("Missing link on /first") }
+        web.activateLink(nextURL)
         try await waitFor("Second", "/second")
         precondition(!tab.canGoForward)
         tab.back()
@@ -82,12 +84,12 @@ struct DesktopTests {
         precondition(tab.canGoForward)
         tab.forward()
         try await waitFor("Second", "/second")
-        _ = try await web.view.evaluateJavaScript("document.title = 'Edited'")
-        try await waitFor("Edited", "/second")
         tab.reload()
         try await waitFor("Second", "/second")
 
-        _ = try await web.view.evaluateJavaScript("document.links[0].click(); true")
+        guard let brokenHref = web.extracted?.controls.first(where: { $0.tag == "a" && !$0.href.isEmpty })?.href,
+              let brokenURL = URL(string: brokenHref) else { fatalError("Missing link on /second") }
+        web.activateLink(brokenURL)
         let deadline = ContinuousClock.now + .seconds(10)
         while web.failure == nil {
             guard ContinuousClock.now < deadline else { throw Message("Broken link did not fail") }
@@ -100,7 +102,7 @@ struct DesktopTests {
         browser.address = site + "first"
         browser.submit()
         try await waitFor("First", "/first")
-        _ = try await web.view.evaluateJavaScript("history.back(); true")
+        _ = web.back()
         try await waitFor("Second", "/second")
         precondition(tab.canGoForward)
         tab.visit(nil)
@@ -117,6 +119,7 @@ struct DesktopTests {
         _ = NSApplication.shared
         let url = URL(fileURLWithPath: CommandLine.arguments[1])
         guard let app = Bundle(url: url) else { fatalError("Missing desktop app") }
+        ReaderPage.overrideBundleURL = url
         try await checkArtwork(in: app)
         let renderer = Renderer(executable: url.appending(path: "Contents/MacOS/Bloodletter"))
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -130,22 +133,6 @@ struct DesktopTests {
 
         let browser = Browser()
         let tab = browser.selected
-        precondition(!browser.chatGPT.isPresented && browser.chatGPT.webView == nil)
-        precondition(ChatGPTSession.home.absoluteString == "https://chatgpt.com/")
-        for address in ["https://chatgpt.com/c/123", "https://auth.openai.com/log-in"] {
-            precondition(ChatGPTSession.destination(for: URL(string: address)!, clicked: false) == .sidebar)
-        }
-        for address in ["https://example.org", "https://chatgpt.com.example.org", "http://chatgpt.com",
-                        "https://chatgpt.com:8443"] {
-            let url = URL(string: address)!
-            precondition(ChatGPTSession.destination(for: url, clicked: true) == .browser)
-            precondition(ChatGPTSession.destination(for: url, clicked: false) == .blocked)
-        }
-        for address in ["file:///tmp/page.html", "ichor://start", "https://example.org@chatgpt.com"] {
-            precondition(ChatGPTSession.destination(for: URL(string: address)!, clicked: true) == .blocked)
-        }
-        print("ChatGPT sidebar starts offline and restricts top-level navigation")
-
         for address in ["file://remote.invalid/page.html", "https://", "ftp://example.org",
                         "javascript:alert(1)", "https://user@example.org", "relative/file.html",
                         "../file.html", "example.org:65536", "https://bad..host"] {
@@ -184,11 +171,11 @@ struct DesktopTests {
         let active = browser.selected
         browser.open(page)
         await active.render(width: 256, using: renderer)
-        precondition(active.frame?.image.width == 256)
+        precondition(active.frame?.width == 256)
         try Data("<p>Changed</p>".utf8).write(to: page)
         await active.render(width: 160, using: renderer)
         guard let resized = active.frame else { fatalError("No resized frame") }
-        precondition(resized.image.width == 160)
+        precondition(resized.width == 160)
         precondition(resized.page.bytes == Data("<p>Original</p>".utf8), "a resize must not read the file again")
         active.reload()
         await active.render(width: 160, using: renderer)
@@ -204,9 +191,8 @@ struct DesktopTests {
         precondition(active.frame == nil)
         active.back()
         await active.render(width: 200, using: renderer)
-        precondition(active.frame?.page.url == page && active.frame?.image.width == 200)
+        precondition(active.frame?.page.url == page && active.frame?.width == 200)
         try await checkWeb(in: browser, renderer: renderer)
-        precondition(browser.chatGPT.webView == nil)
         print("Desktop navigation, rendering, snapshots and error recovery passed")
     }
 }

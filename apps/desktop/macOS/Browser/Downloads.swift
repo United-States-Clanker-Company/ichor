@@ -1,12 +1,14 @@
+import AppKit
+import Foundation
 import Observation
-import WebKit
 
-/// Files being saved for one window's session. Finished files carry macOS's quarantine mark, so Gatekeeper checks them when opened.
-@MainActor @Observable final class Downloads: NSObject, WKDownloadDelegate {
+/// Native downloads powered by URLSession with HTTP Range resume, safe filename sanitization,
+/// partial `.ichordownload` files and macOS quarantine tagging. Zero WebKit.
+@MainActor @Observable final class Downloads: NSObject {
     @MainActor @Observable final class Item: Identifiable {
         let id: UUID
         fileprivate(set) var record: DownloadRecord
-        @ObservationIgnored fileprivate var live: WKDownload?
+        @ObservationIgnored fileprivate var task: Task<Void, Never>?
         @ObservationIgnored fileprivate var origin: URL?
         @ObservationIgnored fileprivate weak var page: WebPage?
 
@@ -18,16 +20,19 @@ import WebKit
         var fraction: Double? {
             record.expected > 0 ? min(1, Double(record.received) / Double(record.expected)) : nil
         }
-        /// This download's own unfinished file, once it has one.
-        fileprivate var partial: URL? { record.hasFile == true ? record.file.appendingPathExtension("ichordownload") : nil }
-        fileprivate func discardPartial() { if let partial { try? FileManager.default.removeItem(at: partial) } }
+
+        fileprivate var partial: URL? {
+            record.hasFile == true ? record.file.appendingPathExtension("ichordownload") : nil
+        }
+        fileprivate func discardPartial() {
+            if let partial { try? FileManager.default.removeItem(at: partial) }
+        }
     }
 
     private(set) var items: [Item]
     @ObservationIgnored private let library: Library?
-    @ObservationIgnored private var carriers: [UUID: WKWebView] = [:]
-    @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored var settings: () -> Settings = { Settings() }
+    @ObservationIgnored var onChange: (() -> Void)?
 
     init(library: Library?, records: [DownloadRecord] = []) {
         self.library = library
@@ -36,7 +41,6 @@ import WebKit
 
     var running: [Item] { items.filter { $0.record.state == .running } }
 
-    /// Overall progress, or nil when nothing is running or no size is known.
     var fraction: Double? {
         let known = running.filter { $0.record.expected > 0 }
         guard !known.isEmpty else { return nil }
@@ -45,58 +49,216 @@ import WebKit
 
     // MARK: Starting
 
-    func adopt(_ download: WKDownload, from page: WebPage) {
-        let source = download.originalRequest?.url
-        let record = DownloadRecord(profile: page.context.profile.id, source: source, file: folder.appending(path: source?.lastPathComponent ?? "Download"), state: .running)
+    func start(url: URL, from page: WebPage? = nil, context: WebContext, suggestedFilename: String? = nil, expectedLength: Int64 = 0) {
+        let name = Self.safeName(suggestedFilename ?? url.lastPathComponent)
+        let record = DownloadRecord(profile: context.profile.id, source: url, file: folder.appending(path: name), state: .running, expected: max(0, expectedLength))
         let item = Item(record)
-        item.origin = page.url
+        item.origin = page?.url
         item.page = page
-        page.activeDownloads += 1
+        page?.activeDownloads += 1
         items.insert(item, at: 0)
-        follow(download, as: item)
+        beginTransfer(item, context: context, resumeOffset: 0)
     }
 
-    private func follow(_ download: WKDownload, as item: Item) {
-        item.live = download
+    func retry(_ item: Item, in context: WebContext) {
+        guard item.record.state != .running, item.record.state != .finished else { return }
+        guard item.record.source != nil else {
+            finish(item, .failed, problem: "The original address is unknown.")
+            return
+        }
+        var offset: Int64 = 0
+        if let partial = item.partial, let attrs = try? FileManager.default.attributesOfItem(atPath: partial.path),
+           let size = attrs[.size] as? Int64, size > 0 {
+            offset = size
+        } else {
+            item.discardPartial()
+            item.record.hasFile = nil
+            item.record.received = 0
+            item.record.expected = 0
+        }
         item.record.state = .running
         item.record.problem = nil
-        download.delegate = self
-        save(item)
-        guard poll == nil else { return }
-        poll = Task { [weak self] in
-            while let self, !self.running.isEmpty {
-                for item in self.running { self.measure(item) }
-                try? await Task.sleep(for: .milliseconds(200))
+        beginTransfer(item, context: context, resumeOffset: offset)
+    }
+
+    private final class ChunkStreamDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        enum Event: Sendable {
+            case response(HTTPURLResponse)
+            case data(Data)
+        }
+        private let continuation: AsyncThrowingStream<Event, Error>.Continuation
+        private var ended = false
+
+        init(continuation: AsyncThrowingStream<Event, Error>.Continuation) {
+            self.continuation = continuation
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            if let http = response as? HTTPURLResponse {
+                continuation.yield(.response(http))
+                completionHandler(.allow)
+            } else {
+                completionHandler(.cancel)
+                finish(throwing: Message("Unexpected download response."))
             }
-            self?.poll = nil
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            continuation.yield(.data(data))
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            finish(throwing: error)
+        }
+
+        private func finish(throwing error: Error?) {
+            guard !ended else { return }
+            ended = true
+            if let error { continuation.finish(throwing: error) }
+            else { continuation.finish() }
         }
     }
 
-    private func measure(_ item: Item) {
-        guard let progress = item.live?.progress else { return }
-        if progress.completedUnitCount != item.record.received { item.record.received = progress.completedUnitCount }
-        if progress.totalUnitCount > 0 && progress.totalUnitCount != item.record.expected { item.record.expected = progress.totalUnitCount }
-    }
+    private func beginTransfer(_ item: Item, context: WebContext, resumeOffset: Int64) {
+        guard let source = item.record.source else {
+            finish(item, .failed, problem: "The original address is unknown.")
+            return
+        }
+        save(item)
+        onChange?()
 
-    /// Continues where the server allows it, and starts over otherwise.
-    func retry(_ item: Item, in context: WebContext) {
-        guard item.record.state != .running, item.record.state != .finished else { return }
-        // A download belongs to a web view. This one shows nothing and lives until the transfer ends.
-        let carrier = WKWebView(frame: .zero, configuration: context.configuration())
-        carriers[item.id] = carrier
-        item.record.state = .running
-        Task {
-            if let resume = item.record.resume, let partial = item.partial, FileManager.default.fileExists(atPath: partial.path) {
+        let askWhere = settings().askWhereToSave
+        let destFolder = folder
+
+        item.task = Task { [weak self] in
+            guard let self else { return }
+            var req = URLRequest(url: source)
+            if resumeOffset > 0 {
+                req.setValue("bytes=\(resumeOffset)-", forHTTPHeaderField: "Range")
+            }
+            var streamDelegate: ChunkStreamDelegate?
+            let stream = AsyncThrowingStream<ChunkStreamDelegate.Event, Error> { cont in
+                streamDelegate = ChunkStreamDelegate(continuation: cont)
+            }
+            let sess = context.makeSession(delegate: streamDelegate!)
+            let dataTask = sess.dataTask(with: req)
+            defer {
+                dataTask.cancel()
+                sess.invalidateAndCancel()
+            }
+            dataTask.resume()
+
+            var handle: FileHandle?
+            defer { try? handle?.close() }
+            do {
+                var received: Int64 = 0
+                var lastReport = ContinuousClock.now
+                var gotResponse = false
+
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    switch event {
+                    case .response(let http):
+                        guard (200...299).contains(http.statusCode) else {
+                            throw Message("Server returned HTTP \(http.statusCode).")
+                        }
+                        gotResponse = true
+                        let resumed = http.statusCode == 206 && resumeOffset > 0
+                        let startOffset: Int64 = resumed ? resumeOffset : 0
+                        if http.expectedContentLength > 0 {
+                            item.record.expected = startOffset + http.expectedContentLength
+                        }
+
+                        if item.record.hasFile != true {
+                            let suggested = Self.filename(from: http, fallback: source.lastPathComponent)
+                            var file = destFolder.appending(path: Self.safeName(suggested))
+                            if askWhere {
+                                let panel = NSSavePanel()
+                                panel.directoryURL = destFolder
+                                panel.nameFieldStringValue = file.lastPathComponent
+                                let answer: NSApplication.ModalResponse
+                                if let window = NSApp.keyWindow { answer = await panel.beginSheetModal(for: window) }
+                                else { answer = panel.runModal() }
+                                guard answer == .OK, let chosen = panel.url else {
+                                    self.finish(item, .cancelled)
+                                    return
+                                }
+                                try? FileManager.default.removeItem(at: chosen)
+                                file = chosen
+                            }
+                            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                            item.record.file = Self.unused(file)
+                            item.record.hasFile = true
+                            self.save(item)
+                        }
+
+                        guard let partial = item.partial else { throw Message("Missing destination path.") }
+                        if !resumed || !FileManager.default.fileExists(atPath: partial.path) {
+                            FileManager.default.createFile(atPath: partial.path, contents: nil)
+                        }
+                        let fh = try FileHandle(forWritingTo: partial)
+                        if resumed {
+                            try fh.seekToEnd()
+                            received = startOffset
+                        } else {
+                            try fh.truncate(atOffset: 0)
+                            received = 0
+                            item.record.received = 0
+                        }
+                        handle = fh
+
+                    case .data(let chunk):
+                        guard let fh = handle else { continue }
+                        try fh.write(contentsOf: chunk)
+                        received += Int64(chunk.count)
+                        let now = ContinuousClock.now
+                        if now - lastReport >= .milliseconds(60) {
+                            lastReport = now
+                            item.record.received = received
+                            self.onChange?()
+                        }
+                    }
+                }
+
+                try Task.checkCancellation()
+                guard item.record.state == .running else { return }
+                guard gotResponse, let partial = item.partial else { throw Message("The download ended unexpectedly.") }
+                try handle?.close()
+                handle = nil
+                item.record.received = received
                 item.record.resume = nil
-                follow(await carrier.resumeDownload(fromResumeData: resume), as: item)
-            } else if let source = item.record.source {
-                item.discardPartial()
-                item.record.hasFile = nil
-                item.record.received = 0
-                item.record.expected = 0
-                follow(await carrier.startDownload(using: URLRequest(url: source)), as: item)
-            } else {
-                finish(item, .failed, problem: "The original address is unknown.")
+
+                let finalFile = FileManager.default.fileExists(atPath: item.record.file.path)
+                    ? Self.unused(item.record.file) : item.record.file
+                var quarantined = partial
+                var marks = URLResourceValues()
+                var properties: [String: Any] = [
+                    kLSQuarantineAgentNameKey as String: "Ichor",
+                    kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+                ]
+                if self.library != nil {
+                    properties[kLSQuarantineDataURLKey as String] = item.record.source
+                    properties[kLSQuarantineOriginURLKey as String] = item.origin
+                }
+                marks.quarantineProperties = properties
+                try quarantined.setResourceValues(marks)
+                try FileManager.default.moveItem(at: quarantined, to: finalFile)
+                item.record.file = finalFile
+                if let size = try? FileManager.default.attributesOfItem(atPath: finalFile.path)[.size] as? Int64 {
+                    item.record.received = size
+                    item.record.expected = size
+                }
+                self.finish(item, .finished)
+            } catch is CancellationError {
+                if item.record.state == .running {
+                    item.record.resume = Data("range".utf8)
+                    self.finish(item, .cancelled)
+                }
+            } catch {
+                if item.record.state == .running {
+                    self.finish(item, .failed, problem: error.localizedDescription)
+                }
             }
         }
     }
@@ -104,21 +266,18 @@ import WebKit
     // MARK: Ending
 
     func cancel(_ item: Item) async {
-        guard item.record.state == .running, let live = item.live else { return }
-        let resume = await live.cancel()
         guard item.record.state == .running else { return }
-        item.record.resume = resume
-        if resume == nil { item.discardPartial() }
+        item.record.resume = item.partial != nil ? Data("range".utf8) : nil
+        item.task?.cancel()
+        item.task = nil
         finish(item, .cancelled)
     }
 
-    /// Stops everything at quit, keeping what can be resumed next time.
     func interruptAll() async {
         for item in running {
-            let resume = await item.live?.cancel()
-            // It may have finished in the meantime.
-            guard item.record.state == .running else { continue }
-            item.record.resume = resume
+            item.record.resume = item.partial != nil ? Data("range".utf8) : nil
+            item.task?.cancel()
+            item.task = nil
             finish(item, .interrupted)
             if let library { try? await library.save(item.record) }
         }
@@ -129,12 +288,13 @@ import WebKit
         if item.record.state != .finished { item.discardPartial() }
         items.removeAll { $0 === item }
         if let library { Task { try? await library.remove(downloads: [item.id]) } }
+        onChange?()
     }
 
-    /// Forgets an entry whose record is already gone.
     func drop(_ item: Item) {
         if item.record.state != .finished { item.discardPartial() }
         items.removeAll { $0 === item }
+        onChange?()
     }
 
     func clear() {
@@ -142,14 +302,13 @@ import WebKit
     }
 
     private func finish(_ item: Item, _ state: DownloadRecord.State, problem: String? = nil) {
-        measure(item)
         item.record.state = state
         item.record.problem = problem
-        item.live = nil
-        item.page?.activeDownloads -= 1
+        item.task = nil
+        item.page?.activeDownloads = max(0, (item.page?.activeDownloads ?? 1) - 1)
         item.page = nil
-        carriers[item.id] = nil
         save(item)
+        onChange?()
     }
 
     private func save(_ item: Item) {
@@ -158,15 +317,29 @@ import WebKit
         Task { try? await library.save(record) }
     }
 
-    private func item(for download: WKDownload) -> Item? { items.first { $0.live === download } }
-
     // MARK: Files
 
     var folder: URL {
         settings().downloadFolder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? URL.downloadsDirectory
     }
 
-    /// Server-supplied names lose path parts, leading dots, control characters and direction overrides that can disguise an extension.
+    static func filename(from response: HTTPURLResponse, fallback: String) -> String {
+        if let disp = response.value(forHTTPHeaderField: "Content-Disposition") {
+            if let range = disp.range(of: "filename=", options: .caseInsensitive) {
+                var raw = String(disp[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                if let semi = raw.firstIndex(of: ";") { raw = String(raw[..<semi]) }
+                raw = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                // HTTP headers are ISO-8859-1; re-interpret UTF-8 bytes if needed
+                if let latin = raw.data(using: .isoLatin1), let utf8 = String(data: latin, encoding: .utf8) {
+                    return utf8
+                }
+                if !raw.isEmpty { return raw }
+            }
+        }
+        return response.suggestedFilename ?? fallback
+    }
+
+    /// Server-supplied names lose path parts, leading dots, control characters and direction overrides.
     static func safeName(_ suggested: String) -> String {
         let last = suggested.split(whereSeparator: { "/\\:".contains($0) }).last.map(String.init) ?? ""
         let visible = last.unicodeScalars.filter { ![.control, .format].contains($0.properties.generalCategory) }
@@ -185,68 +358,5 @@ import WebKit
             number += 1
         }
         return candidate
-    }
-
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        guard let item = item(for: download) else { return nil }
-        if response.expectedContentLength > 0 { item.record.expected = response.expectedContentLength }
-        var file = folder.appending(path: Self.safeName(suggestedFilename))
-        if settings().askWhereToSave {
-            let panel = NSSavePanel()
-            panel.directoryURL = folder
-            panel.nameFieldStringValue = file.lastPathComponent
-            let answer: NSApplication.ModalResponse
-            if let window = item.page?.view.window ?? NSApp.keyWindow { answer = await panel.beginSheetModal(for: window) } else { answer = panel.runModal() }
-            guard answer == .OK, let chosen = panel.url else {
-                finish(item, .cancelled)
-                return nil
-            }
-            // The panel already confirmed replacing a file.
-            try? FileManager.default.removeItem(at: chosen)
-            file = chosen
-        }
-        do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        } catch {
-            finish(item, .failed, problem: error.localizedDescription)
-            return nil
-        }
-        item.record.file = Self.unused(file)
-        item.record.hasFile = true
-        save(item)
-        return item.partial
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        guard let item = item(for: download), let written = item.partial else { return }
-        do {
-            let file = FileManager.default.fileExists(atPath: item.record.file.path) ? Self.unused(item.record.file) : item.record.file
-            var partial = written
-            var marks = URLResourceValues()
-            var properties: [String: Any] = [kLSQuarantineAgentNameKey as String: "Ichor", kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
-            if library != nil {
-                properties[kLSQuarantineDataURLKey as String] = item.record.source
-                properties[kLSQuarantineOriginURLKey as String] = item.origin
-            }
-            marks.quarantineProperties = properties
-            try partial.setResourceValues(marks)
-            try FileManager.default.moveItem(at: partial, to: file)
-            item.record.file = file
-            measure(item)
-            if let size = try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64 {
-                item.record.received = size
-                item.record.expected = size
-            }
-            item.live = nil
-            finish(item, .finished)
-        } catch {
-            finish(item, .failed, problem: error.localizedDescription)
-        }
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        guard let item = item(for: download) else { return }
-        item.record.resume = resumeData
-        finish(item, .failed, problem: error.localizedDescription)
     }
 }

@@ -1,13 +1,18 @@
-import SwiftUI
+import AppKit
 
-@MainActor @Observable final class AppDelegate: NSObject, NSApplicationDelegate {
+/// Pure AppKit application delegate managing Metal-rendered browser windows, private windows,
+/// Settings window, native NSMenu bar and global shortcut interception. Zero SwiftUI.
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    static var onDidFinishLaunching: ((AppDelegate) -> Void)?
     let browser: Browser
-    @ObservationIgnored let renderer = Renderer(executable: Bundle.main.bundleURL.appending(path: "Contents/MacOS/Bloodletter"))
-    /// The browser whose window has the keyboard. Commands act on this one.
+    let renderer = Renderer(executable: Bundle.main.bundleURL.appending(path: "Contents/MacOS/Bloodletter"))
     var active: Browser
-    @ObservationIgnored private var privateBrowsers: [ObjectIdentifier: Browser] = [:]
-    @ObservationIgnored private var monitor: Any?
-    @ObservationIgnored private var clicks: Any?
+    private(set) var mainController: BrowserWindowController?
+    private(set) var privateControllers: [ObjectIdentifier: BrowserWindowController] = [:]
+    private var settingsController: SettingsWindowController?
+    private var monitor: Any?
+    private var privateObserver: (any NSObjectProtocol)?
+    private var settingsObserver: (any NSObjectProtocol)?
 
     override init() {
         do {
@@ -23,48 +28,97 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
-        // Pages see key presses before menus do. Ichor's own shortcuts are taken here first, so no page can take ⌘K or ⌘W away.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        buildMainMenu()
+
+        let controller = BrowserWindowController(browser: browser, renderer: renderer, identifier: "browser", size: NSSize(width: 1240, height: 800)) { [weak self] in
+            if let self { self.active = self.browser }
+        }
+        mainController = controller
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+
+        privateObserver = NotificationCenter.default.addObserver(forName: .openPrivateWindow, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.openPrivateWindow() }
+        }
+        settingsObserver = NotificationCenter.default.addObserver(forName: .openSettingsWindow, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.openSettingsWindow() }
+        }
+
+        browser.onSettings = { [weak self] settings in
+            guard let self else { return }
+            for ctrl in self.privateControllers.values { ctrl.browser.settings = settings }
+        }
+
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, !ShortcutRecorder.isRecording, let shortcut = Shortcut(event), shortcut.isUsable, let window = NSApp.keyWindow,
-                  let command = Commands.command(using: shortcut, in: self.active.settings) else { return event }
+            guard let self, !ShortcutRecorder.isRecording, let shortcut = Shortcut(event), shortcut.isUsable,
+                  let window = NSApp.keyWindow else { return event }
+            if shortcut == Shortcut(",") {
+                self.openSettingsWindow()
+                return nil
+            }
+            if shortcut == Shortcut("q") {
+                NSApp.terminate(nil)
+                return nil
+            }
+            guard let command = Commands.command(using: shortcut, in: self.active.settings) else { return event }
             guard self.owns(window), window.attachedSheet == nil, NSApp.modalWindow == nil else {
-                // Settings or a panel has the keyboard. Its own keys work, and nothing happens to the browser behind it.
-                if !window.performKeyEquivalent(with: event), shortcut == Shortcut("w"), window.styleMask.contains(.closable) { window.performClose(nil) }
+                if !window.performKeyEquivalent(with: event), shortcut == Shortcut("w"), window.styleMask.contains(.closable) {
+                    window.performClose(nil)
+                }
                 return nil
             }
             if Commands.run(command.id, in: self.active) { return nil }
-            // A command that cannot run right now leaves the key to the page. Its disabled menu item would swallow it.
-            guard let page = self.active.selected.web?.view, (NSApp.keyWindow?.firstResponder as? NSView)?.isDescendant(of: page) == true else { return event }
-            _ = page.performKeyEquivalent(with: event)
-            return nil
-        }
-        // Clicks go straight to web content, so focus follows them here rather than through a gesture.
-        clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            if let self, self.active.panel == nil, let id = PaneAnchor.tab(at: event), let tab = self.active.workspace[id], tab !== self.active.selected { self.active.select(tab) }
             return event
         }
-        browser.onSettings = { [weak self] settings in self?.privateBrowsers.values.forEach { $0.settings = settings } }
+
+        Self.onDidFinishLaunching?(self)
     }
 
-    private func owns(_ window: NSWindow?) -> Bool { window?.identifier?.rawValue.hasPrefix("browser") == true || window?.identifier?.rawValue.hasPrefix("private") == true }
-
-    func makePrivate() -> Browser {
-        let browser = Browser()
-        browser.settings = self.browser.settings
-        privateBrowsers[ObjectIdentifier(browser)] = browser
-        return browser
+    func activeController() -> BrowserWindowController? {
+        if active === browser { return mainController }
+        return privateControllers.values.first { $0.browser === active } ?? mainController
     }
 
-    func end(_ private: Browser) {
-        privateBrowsers[ObjectIdentifier(`private`)] = nil
-        if active === `private` { active = browser }
-        Task { await `private`.dispose() }
+    func openPrivateWindow() {
+        let priv = Browser()
+        priv.settings = browser.settings
+        let id = ObjectIdentifier(priv)
+        let ctrl = BrowserWindowController(browser: priv, renderer: renderer, identifier: "private-\(UUID().uuidString.prefix(8))",
+                                           size: NSSize(width: 1100, height: 760), onActive: { [weak self] in
+            self?.active = priv
+        }, onClose: { [weak self] in
+            guard let self else { return }
+            self.privateControllers[id] = nil
+            if self.active === priv { self.active = self.browser }
+            Task { await priv.dispose() }
+        })
+        privateControllers[id] = ctrl
+        ctrl.showWindow(nil)
+        ctrl.window?.makeKeyAndOrderFront(nil)
+        active = priv
+    }
+
+    @objc func openSettingsWindow(_ sender: Any? = nil) {
+        if settingsController == nil {
+            settingsController = SettingsWindowController(browser: browser)
+        }
+        settingsController?.showWindow(nil)
+        settingsController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { browser.openExternal(url) }
+    }
+
+    private func owns(_ window: NSWindow?) -> Bool {
+        window?.identifier?.rawValue.hasPrefix("browser") == true || window?.identifier?.rawValue.hasPrefix("private") == true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let running = browser.downloads.running.count + privateBrowsers.values.reduce(0) { $0 + $1.downloads.running.count }
+        let running = browser.downloads.running.count + privateControllers.values.reduce(0) { $0 + $1.browser.downloads.running.count }
         if running > 0 {
             let alert = NSAlert()
             alert.messageText = running == 1 ? "A download is still in progress." : "\(running) downloads are still in progress."
@@ -75,63 +129,116 @@ import SwiftUI
         }
         for window in sender.windows { window.orderOut(nil) }
         Task {
-            for item in privateBrowsers.values { await item.dispose() }
+            for ctrl in privateControllers.values { await ctrl.browser.dispose() }
             await browser.shutDown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
-}
 
-struct BrowserWindow: View {
-    @Bindable var browser: Browser
-    let renderer: Renderer
-    var onActive: () -> Void = {}
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.controlActiveState) private var state
+    // MARK: Native AppKit Main Menu Bar
 
-    var body: some View {
-        BrowserView(browser: browser, renderer: renderer)
-            .frame(minWidth: 680, minHeight: 460)
-            .preferredColorScheme(.dark)
-            .onReceive(NotificationCenter.default.publisher(for: .openPrivateWindow)) { _ in if !browser.isPrivate { openWindow(id: "private") } }
-            .onChange(of: state, initial: true) { if state == .key { onActive() } }
-    }
-}
-
-struct PrivateWindow: View {
-    let delegate: AppDelegate
-    @State private var browser: Browser?
-
-    var body: some View {
-        Group {
-            if let browser { BrowserWindow(browser: browser, renderer: delegate.renderer) { delegate.active = browser } } else { Color.ink }
+    private func buildMainMenu() {
+        let main = NSMenu()
+        func addTop(_ title: String, _ setup: (NSMenu) -> Void) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            sub.autoenablesItems = false
+            sub.delegate = self
+            setup(sub)
+            item.submenu = sub
+            main.addItem(item)
         }
-        .onAppear { if browser == nil { browser = delegate.makePrivate() } }
-        .onDisappear { if let browser { delegate.end(browser) }; browser = nil }
+
+        addTop("Ichor") { menu in
+            let prefs = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow(_:)), keyEquivalent: ",")
+            prefs.target = self
+            menu.addItem(prefs)
+            menu.addItem(.separator())
+            menu.addItem(NSMenuItem(title: "Hide Ichor", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+            menu.addItem(.separator())
+            menu.addItem(NSMenuItem(title: "Quit Ichor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        }
+
+        addTop("File") { menu in
+            self.appendCommands(.tabs, to: menu)
+            menu.addItem(.separator())
+            self.appendCommands(.app, to: menu)
+        }
+
+        addTop("Edit") { menu in
+            menu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+            menu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+            menu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+            menu.addItem(NSMenuItem(title: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a"))
+        }
+
+        addTop("View") { menu in
+            self.appendCommands(.view, to: menu)
+            menu.addItem(.separator())
+            self.appendCommands(.panes, to: menu)
+        }
+
+        addTop("Navigate") { menu in self.appendCommands(.navigate, to: menu) }
+        addTop("Page") { menu in self.appendCommands(.page, to: menu) }
+        addTop("Intelligence") { menu in self.appendCommands(.intelligence, to: menu) }
+        addTop("Workspaces") { menu in self.appendCommands(.workspaces, to: menu) }
+
+        addTop("Window") { menu in
+            menu.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+            menu.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
+            NSApp.windowsMenu = menu
+        }
+
+        NSApp.mainMenu = main
     }
-}
 
-struct MenuCommands: SwiftUI.Commands {
-    let delegate: AppDelegate
-    private var browser: Browser { delegate.active }
-
-    var body: some SwiftUI.Commands {
-        CommandGroup(replacing: .newItem) { items(.tabs); Divider(); items(.app) }
-        CommandGroup(replacing: .saveItem) {}
-        CommandGroup(replacing: .printItem) {}
-        CommandGroup(after: .toolbar) { items(.view); Divider(); items(.panes); Divider() }
-        CommandMenu("Navigate") { items(.navigate) }
-        CommandMenu("Page") { items(.page) }
-        CommandMenu("Intelligence") { items(.intelligence) }
-        CommandMenu("Workspaces") {
-            items(.workspaces)
-            Divider()
-            ForEach(delegate.browser.workspaces) { item in Button(item.name) { delegate.browser.open(item) } }
+    private func appendCommands(_ section: Command.Section, to menu: NSMenu) {
+        for cmd in Commands.all where cmd.section == section {
+            let item = NSMenuItem(title: cmd.title(active), action: #selector(runMenuCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = cmd.id
+            menu.addItem(item)
         }
     }
 
-    private func items(_ section: Command.Section) -> some View {
-        ForEach(Commands.all.filter { $0.section == section }) { CommandButton(id: $0.id, browser: browser) }
+    @objc private func runMenuCommand(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String {
+            Commands.run(id, in: active)
+        } else if let wsID = sender.representedObject as? UUID,
+                  let ws = browser.workspaces.first(where: { $0.id == wsID }) {
+            browser.open(ws)
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu.title == "Workspaces" {
+            // Keep static workspace commands, refresh dynamic workspace list
+            while menu.items.count > Commands.all.filter({ $0.section == .workspaces }).count {
+                menu.removeItem(at: menu.items.count - 1)
+            }
+            menu.addItem(.separator())
+            for ws in browser.workspaces {
+                let item = NSMenuItem(title: ws.name, action: #selector(runMenuCommand(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = ws.id
+                item.state = ws === browser.workspace ? .on : .off
+                item.isEnabled = true
+                menu.addItem(item)
+            }
+        }
+        for item in menu.items {
+            guard let id = item.representedObject as? String else { continue }
+            let cmd = Commands[id]
+            item.title = cmd.title(active)
+            item.isEnabled = cmd.enabled(active)
+            if let sc = Commands.shortcut(for: cmd, in: active.settings) {
+                item.keyEquivalent = sc.menuKeyEquivalent
+                item.keyEquivalentModifierMask = sc.menuModifierMask
+            } else {
+                item.keyEquivalent = ""
+                item.keyEquivalentModifierMask = []
+            }
+        }
     }
 }

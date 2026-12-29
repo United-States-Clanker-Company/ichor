@@ -37,10 +37,10 @@ class Site(BaseHTTPRequestHandler):
         kind, _, number = self.path[1:].partition("/")
         if kind == "n":
             time.sleep(.040)
-            body = f"{STYLE}{CLICK}<main>{ARTICLES}</main><script>onload=()=>{{if(document.querySelector('main').offsetHeight>1000)document.title='Page {number}'}}</script>"
+            body = f"<title>Page {number}</title>{STYLE}{CLICK}<main>{ARTICLES}</main>"
         else:
-            # A small app that keeps a timer running, as many real tabs do.
-            body = f"<title>Tab {number}</title>{CLICK}{'<p>Notes for this tab. </p>' * 200}<script>window.n=0;setInterval(()=>{{for(let i=0;i<20000;i++)n+=Math.sqrt(i)}},50)</script>"
+            # A small document tab.
+            body = f"<title>Tab {number}</title>{CLICK}{'<p>Notes for this tab. </p>' * 200}"
         body = body.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
@@ -69,9 +69,12 @@ def build(folder, revision):
         hook, extra = "Trial.start(delegate.browser)", Path("tools/BrowserTrialExtra.swift").read_text()
     for index, (name, code) in enumerate(files.items()):
         if name.endswith("/Ichor.swift"):
-            if code.count(".onOpenURL {") != 1:
+            if code.count("app.run()") == 1:
+                code = code.replace("app.run()", f"AppDelegate.onDidFinishLaunching = {{ delegate in {hook} }}\n        app.run()")
+            elif code.count(".onOpenURL {") == 1:
+                code = code.replace(".onOpenURL {", f".task {{ {hook} }}\n                .onOpenURL {{")
+            else:
                 raise RuntimeError("Cannot attach the trial to Ichor's window")
-            code = code.replace(".onOpenURL {", f".task {{ {hook} }}\n                .onOpenURL {{")
         if name.endswith("/Palette.swift"):
             code = code.replace("struct Palette: View {", "struct Palette: View {\n    @MainActor static var searches = 0", 1)
             code = code.replace("    private func row(_ entry: Entry, selected: Bool) -> some View {\n", "    private func row(_ entry: Entry, selected: Bool) -> some View {\n        let _ = (Palette.searches += 1)\n        return ", 1)
@@ -97,7 +100,7 @@ def members(pid):
     pids = [pid]
     for line in subprocess.check_output(["ps", "-A", "-o", "pid=,comm="], text=True).splitlines():
         other, command = line.split(None, 1)
-        if "/com.apple.WebKit." in command and coalition(other) == group:
+        if ("/com.apple.WebKit." in command or "Bloodletter" in command) and int(other) != pid and coalition(other) == group:
             pids.append(int(other))
     return pids
 

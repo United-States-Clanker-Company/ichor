@@ -1,8 +1,10 @@
-import SwiftUI
-import WebKit
+import AppKit
+import Foundation
+import Metal
 
 /// Runs inside a trial copy of the app only. Reads one command per line and answers each with one line.
 /// Keys and clicks enter through the event queue, exactly as they do from a keyboard and trackpad.
+/// Zero SwiftUI, zero WebKit.
 @MainActor final class Driver {
     let browser: () -> Browser
     static var started = false
@@ -38,6 +40,10 @@ import WebKit
         let next = NSApp.windows.last { $0.isVisible && $0.canBecomeKey && $0.identifier != nil } ?? NSApp.windows[0]
         Focus.move(to: next)
         return next
+    }
+
+    private var controller: BrowserWindowController? {
+        window.windowController as? BrowserWindowController
     }
 
     private static let codes: [String: (UInt16, String)] = ["return": (36, "\r"), "tab": (48, "\t"), "space": (49, " "), "delete": (51, "\u{7f}"), "escape": (53, "\u{1b}"),
@@ -80,6 +86,7 @@ import WebKit
         switch verb {
         case "activate":
             _ = window
+            controller?.hostView.renderNow()
             await settle(200)
             return "ok"
         case "key":
@@ -98,10 +105,10 @@ import WebKit
             let numbers = rest.split(separator: " ").compactMap { Double($0) }
             let point = CGPoint(x: numbers[0], y: window.frame.height - numbers[1])
             let types: [NSEvent.EventType] = verb == "rightclick" ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
-            // An inactive app drops posted clicks as click-through, so these go to the window itself.
+            let clicks = verb == "doubleclick" ? 2 : 1
             for type in types {
                 window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                                    context: nil, eventNumber: 0, clickCount: 1, pressure: type == types[0] ? 1 : 0)!)
+                                                    context: nil, eventNumber: 0, clickCount: clicks, pressure: type == types[0] ? 1 : 0)!)
             }
             await settle()
             return "ok"
@@ -118,18 +125,64 @@ import WebKit
                 if ContinuousClock.now > deadline { return "timeout title=\(browser.selected.title)" }
                 await settle(10)
             }
+            controller?.hostView.renderNow()
             return "ok"
-        case "js":
+        case "scroll":
+            guard let y = Double(rest) else { return "error bad scroll" }
+            if let reader = browser.selected.reader {
+                reader.scrollY = max(0, y)
+                reader.updatePosition(viewportHeight: Double(controller?.hostView.bounds.height ?? 700) - 80)
+            } else if let web = browser.selected.web {
+                web.scrollTo(y)
+            } else {
+                browser.selected.localScrollY = max(0, y)
+            }
+            controller?.hostView.renderNow()
+            await settle(40)
+            return "ok \(Int(browser.selected.web?.scrollY ?? browser.selected.reader?.scrollY ?? browser.selected.localScrollY))"
+        case "page_info":
             guard let page = browser.selected.web else { return "error no page" }
-            return "\(try await page.view.evaluateJavaScript(rest) ?? "null")"
+            let blocks: [[String: Any]] = (page.layout?.blocks ?? []).map { b in
+                let text = page.extracted?.full_document.blocksInOrder.first(where: { $0.id == b.id })?.ownText ?? ""
+                return ["id": b.id, "y": b.y, "height": b.height, "text": text]
+            }
+            let info: [String: Any] = [
+                "title": page.title,
+                "url": page.url.absoluteString,
+                "scrollY": page.scrollY,
+                "height": page.layout?.height ?? 0,
+                "paneWidth": Double(controller?.paneRect(for: browser.selected.id)?.width ?? 0),
+                "painted": page.painted,
+                "loading": page.loading,
+                "text": page.extracted?.full_document.blocksInOrder.map(\.ownText).joined(separator: "\n") ?? "",
+                "links": page.extracted?.controls.filter { $0.tag == "a" && !$0.href.isEmpty }.map(\.href) ?? [],
+                "blocks": blocks,
+                "controls": page.extracted?.controls.map { ["id": $0.id, "elem_id": $0.elem_id, "tag": $0.tag, "type": $0.type, "name": $0.name, "label": $0.label, "value": page.controlValues[$0.id] ?? $0.value] } ?? [],
+            ]
+            let data = try JSONSerialization.data(withJSONObject: info, options: .sortedKeys)
+            return String(decoding: data, as: UTF8.self)
+        case "control":
+            // Format: control <name-or-label-or-id> [value]
+            guard let page = browser.selected.web, let ext = page.extracted else { return "error no page" }
+            let parts = rest.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let key = parts[0]
+            let val = parts.count > 1 ? parts[1] : ""
+            guard let ctrl = ext.controls.first(where: { "\($0.id)" == key || $0.elem_id == key || $0.name == key || $0.label.localizedCaseInsensitiveContains(key) || $0.tag == key }) else {
+                return "error no control \(key)"
+            }
+            if ctrl.type == "checkbox" || ctrl.type == "radio" {
+                page.toggleControlCheck(ctrl.id)
+            } else {
+                page.updateControlValue(ctrl.id, value: val)
+            }
+            controller?.hostView.renderNow()
+            return "ok"
         case "focus":
-            guard let page = browser.selected.web else { return "error no page" }
-            page.view.window?.makeFirstResponder(page.view)
+            if let host = controller?.hostView { window.makeFirstResponder(host) }
             return "ok"
         case "command": return Commands.run(rest, in: browser) ? "ok" : "disabled"
         case "responder": return window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
         case "menu":
-            // Every enabled item and its shortcut, as the menu bar presents them.
             func walk(_ menu: NSMenu, _ path: String) -> [String] {
                 menu.update()
                 return menu.items.flatMap { item in item.submenu.map { walk($0, path + item.title + ">") } ?? [path + item.title + (item.isEnabled ? "" : "(off)")] }
@@ -151,76 +204,145 @@ import WebKit
             page.answer(prompt, rest == "cancel" ? .cancel : rest == "accept" ? .accept : .text(rest))
             return "ok"
         case "pageclick":
-            // A real mouse click at the element's place, so WebKit treats it as the user's.
-            guard let view = browser.selected.web?.view,
-                  let box = try await view.evaluateJavaScript("(() => { const r = document.querySelector('\(rest)').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()") as? [Double]
-            else { return "error no element" }
-            let point = view.convert(CGPoint(x: box[0], y: view.isFlipped ? box[1] : view.bounds.height - box[1]), to: nil)
-            if let hit = view.window?.contentView?.superview?.hitTest(point), !hit.isDescendant(of: view) { return "error covered by \(type(of: hit))" }
-            // AppKit swallows the first click on an inactive app, so the view gets it directly.
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-                await settle(30)
+            // Click a link or control in the active Bloodletter page by href substring, text, id, or CSS tag ("a", "a[download]", "#id", "button").
+            guard let host = controller?.hostView else { return "error no host" }
+            host.renderNow()
+            let targets = host.presentedHitTargets()
+            let want = rest.trimmingCharacters(in: .whitespaces)
+            var chosen: HitTarget?
+            if want == "a" {
+                chosen = targets.first(where: { if case .documentLink = $0.kind { return true }; return false })
+            } else if want == "a[download]" {
+                let dlHrefs = Set(browser.selected.web?.extracted?.controls.filter { $0.tag == "a" && $0.download }.map(\.href) ?? [])
+                chosen = targets.first(where: { if case .documentLink(let u, _) = $0.kind { return dlHrefs.contains(u.absoluteString) }; return false })
+            } else if want == "button" || want == "input[type=submit]" {
+                chosen = targets.first(where: { if case .documentControl = $0.kind { return true }; return false })
+            } else {
+                // If selector is #id, resolve matching href from extracted controls too.
+                let resolvedHref: String? = want.hasPrefix("#")
+                    ? browser.selected.web?.extracted?.controls.first(where: { $0.tag == "a" && "#\($0.elem_id)" == want })?.href
+                    : nil
+                // Match by link href substring or control id/name/label
+                chosen = targets.first(where: {
+                    switch $0.kind {
+                    case .documentLink(let url, _):
+                        if let resolvedHref { return url.absoluteString == resolvedHref }
+                        return url.absoluteString.contains(want)
+                    case .documentControl(let cid, _):
+                        if let ctrl = browser.selected.web?.extracted?.controls.first(where: { $0.id == cid }) {
+                            return ctrl.name == want || ctrl.elem_id == want || "#\(ctrl.elem_id)" == want || ctrl.label.localizedCaseInsensitiveContains(want)
+                        }
+                        return false
+                    default: return false
+                    }
+                })
             }
-            return "ok"
+            if let target = chosen {
+                // For links with target="_blank" or download, respect the HTML attribute when clicking!
+                if case .documentLink(let url, _) = target.kind,
+                   let linkCtrl = browser.selected.web?.extracted?.controls.first(where: { $0.tag == "a" && $0.href == url.absoluteString }),
+                   linkCtrl.target == "_blank" || linkCtrl.download {
+                    browser.selected.web?.activateLink(url, inNewTab: linkCtrl.target == "_blank", download: linkCtrl.download)
+                    await settle(40)
+                    return "ok"
+                }
+                let pt = CGPoint(x: target.frame.midX, y: target.frame.midY)
+                let winPt = host.convert(pt, to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = NSEvent.mouseEvent(with: type, location: winPt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    if type == .leftMouseDown { host.mouseDown(with: event) } else { host.mouseUp(with: event) }
+                    await settle(30)
+                }
+                return "ok"
+            }
+            // Fallback: find directly in extracted controls if scrolled off screen
+            if let page = browser.selected.web, let ext = page.extracted {
+                let links = ext.controls.filter { $0.tag == "a" && !$0.href.isEmpty }
+                if want == "a[download]", let l = links.first(where: { $0.download }), let u = URL(string: l.href) {
+                    page.activateLink(u, download: true); await settle(40); return "ok"
+                }
+                if want == "a", let l = links.first, let u = URL(string: l.href) {
+                    page.activateLink(u, inNewTab: l.target == "_blank", download: l.download); await settle(40); return "ok"
+                }
+                if let l = links.first(where: { $0.href.contains(want) || $0.label.localizedCaseInsensitiveContains(want) || $0.elem_id == want || "#\($0.elem_id)" == want }), let u = URL(string: l.href) {
+                    page.activateLink(u, inNewTab: l.target == "_blank", download: l.download); await settle(40); return "ok"
+                }
+            }
+            return "error no element \(want)"
         case "contextmenu":
-            // Opens the page's own menu on an element, lists it and closes it again.
-            guard let view = browser.selected.web?.view,
-                  let box = try await view.evaluateJavaScript("(() => { const r = document.querySelector('\(rest)').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()") as? [Double]
-            else { return "error no element" }
+            guard let host = controller?.hostView else { return "error no host" }
+            host.renderNow()
+            let targets = host.presentedHitTargets()
+            let want = rest.trimmingCharacters(in: .whitespaces)
+            let target = targets.first(where: {
+                if want == "a" { if case .documentLink = $0.kind { return true }; return false }
+                if case .documentLink(let u, _) = $0.kind { return u.absoluteString.contains(want) }
+                return false
+            })
+            let pt = target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? CGPoint(x: host.bounds.midX, y: host.bounds.midY)
             let found = MenuWatch()
             NotificationCenter.default.addObserver(found, selector: #selector(MenuWatch.opened), name: NSMenu.didBeginTrackingNotification, object: nil)
             defer { NotificationCenter.default.removeObserver(found) }
-            let point = view.convert(CGPoint(x: box[0], y: view.isFlipped ? box[1] : view.bounds.height - box[1]), to: nil)
-            view.rightMouseDown(with: NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            let winPt = host.convert(pt, to: nil)
+            host.rightMouseDown(with: NSEvent.mouseEvent(with: .rightMouseDown, location: winPt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                                          context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
-            await settle(700)
+            await settle(250)
             return found.names.joined(separator: "; ")
         case "killweb":
-            // Ends one tab's own web process, as macOS does when memory runs out.
-            guard let view = browser.tabs[Int(rest) ?? 0].web?.view, let pid = view.value(forKey: "_webProcessIdentifier") as? Int32, pid > 0 else { return "error no process" }
-            kill(pid, SIGKILL)
+            // Simulates a renderer failure/crash on tab N so crash recovery is exercised without WebKit.
+            let idx = Int(rest) ?? 0
+            guard browser.tabs.indices.contains(idx), let page = browser.tabs[idx].web else { return "error no page" }
+            browser.tabs[idx].web?.context.host?.pageLostProcess(page)
             await settle(400)
             return "ok"
         case "paneclick":
-            // The click passes through the event queue, where Ichor watches for it.
-            guard let view = browser.workspace.visible[Int(rest) ?? 0].web?.view else { return "error no page" }
-            let point = view.convert(CGPoint(x: 60, y: 60), to: nil)
+            guard let ctrl = controller else { return "error no controller" }
+            ctrl.hostView.renderNow()
+            let visible = browser.workspace.visible
+            let idx = Int(rest) ?? 0
+            guard visible.indices.contains(idx), let rect = ctrl.paneRect(for: visible[idx].id) else { return "error no pane" }
+            let local = CGPoint(x: rect.minX + 60, y: rect.minY + 60)
+            let point = ctrl.hostView.convert(local, to: nil)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                NSApp.postEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
             }
             await settle(150)
             return "ok"
         case "record":
-            // The recorder Settings uses, in a window of its own, listening for one key.
             let panel = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 200, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false
             panel.identifier = NSUserInterfaceItemIdentifier("recording")
             var heard = "nothing"
-            panel.contentView = NSHostingView(rootView: ShortcutRecorder(active: true) { heard = $0?.label ?? "cancelled" })
+            let recorder = ShortcutRecorder()
             panel.orderFrontRegardless()
-            await settle(150)
+            Focus.move(to: panel)
+            recorder.begin(in: panel) { heard = $0?.label ?? "cancelled" }
+            await settle(100)
             var parts = rest.split(separator: "+").map(String.init)
             let key = parts.removeLast()
-            press(key, parts.contains("cmd") ? .command : [])
+            var flags: NSEvent.ModifierFlags = []
+            if parts.contains("cmd") { flags.insert(.command) }
+            if parts.contains("shift") { flags.insert(.shift) }
+            press(key, flags)
             await settle(150)
+            recorder.end()
             panel.close()
             await settle(100)
             return heard
         case "windows": return NSApp.windows.filter(\.isVisible).compactMap { $0.identifier?.rawValue }.joined(separator: " ")
         case "startdownload":
             guard let page = browser.selected.web, let url = URL(string: rest) else { return "error no page" }
-            browser.downloads.adopt(await page.view.startDownload(using: URLRequest(url: url)), from: page)
+            browser.downloads.start(url: url, from: page, context: browser.workspace.context)
             return "ok"
         case "download":
             guard let item = browser.downloads.items.first else { return "error no download" }
-            if rest == "cancel" { await browser.downloads.cancel(item) } else if rest == "remove" { browser.downloads.remove(item) } else { browser.downloads.retry(item, in: browser.workspace.context) }
+            if rest == "cancel" { await browser.downloads.cancel(item) }
+            else if rest == "remove" { browser.downloads.remove(item) }
+            else { browser.downloads.retry(item, in: browser.workspace.context) }
             return "ok"
         case "remembered":
-            // Indexing happens after a page settles.
             let deadline = ContinuousClock.now + .seconds(12)
             while ContinuousClock.now < deadline {
                 if let found = try? await browser.memory(of: browser.workspace.context)?.search(rest), found.contains(where: { $0.excerpt != nil }) { return "ok" }
@@ -228,16 +350,6 @@ import WebKit
             }
             return "timeout"
         case "exclude": try await browser.exclude(rest, in: browser.workspace.context); return "ok"
-        case "readerclick":
-            guard case .webKit(let view, _) = browser.selected.reader?.surface else { return "error not in WebKit" }
-            let box = try await view.callAsyncJavaScript("const r = document.querySelector('a').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]", arguments: [:], in: nil, contentWorld: .defaultClient) as! [Double]
-            let point = view.convert(CGPoint(x: box[0], y: view.isFlipped ? box[1] : view.bounds.height - box[1]), to: nil)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-                await settle(40)
-            }
-            return "ok"
         case "recall": await browser.forget(.everything, in: browser.workspace.context); return "ok"
         case "research":
             let session = browser.research
@@ -258,8 +370,8 @@ import WebKit
             if rest == "pdf" { return "\(try await reader.exportPDF().base64EncodedString())" }
             let kind = switch reader.surface {
             case .bloodletter: "bloodletter"
-            case .webKit(_, let reason): "webkit \(reason)"
-            default: "waiting"
+            case .failed(let reason): "failed \(reason)"
+            case .preparing: "waiting"
             }
             return "\(kind) pictures=\(reader.pictures.count) matches=\(reader.matches.count) at=\(reader.position.passage ?? "") height=\(Int(reader.layout?.height ?? 0))"
         case "opensaved":
@@ -287,7 +399,6 @@ import WebKit
             if let approval = run.approval { return "approval \(approval.reason) \(approval.facts.map { "\($0.name)=\($0.value)" }.joined(separator: ", "))" }
             return run.outcome.map { "\($0)" } ?? "running"
         case "rapid":
-            // Faster than any person, without waiting for the app to settle.
             var parts = rest.split(separator: "+").map(String.init)
             let key = parts.removeLast()
             press(key, parts.contains("ctrl") ? .control : .command)
@@ -303,6 +414,58 @@ import WebKit
             browser.select(target)
             _ = await resting
             return "ok"
+        case "gpu_stats":
+            let s = MetalContext.shared.stats
+            let info: [String: Any] = [
+                "device": MetalContext.shared.device.name,
+                "framesSubmitted": s.framesSubmitted,
+                "lastCpuEncodeUs": s.lastCpuEncodeUs,
+                "lastGpuUs": s.lastGpuUs,
+                "lastDrawCalls": s.lastDrawCalls,
+                "lastRectCount": s.lastRectCount,
+                "lastGlyphCount": s.lastGlyphCount,
+                "lastImageCount": s.lastImageCount,
+                "totalAtlasUploads": s.totalAtlasUploads,
+                "hasMetalLayer": (controller?.hostView.layer is CAMetalLayer),
+            ]
+            let data = try JSONSerialization.data(withJSONObject: info, options: .sortedKeys)
+            return String(decoding: data, as: UTF8.self)
+        case "capture_gpu":
+            guard let host = controller?.hostView else { return "error no host" }
+            let url = URL(fileURLWithPath: rest.trimmingCharacters(in: .whitespaces))
+            host.requestGPUCapture(to: url)
+            host.renderNow()
+            await settle(250)
+            return FileManager.default.fileExists(atPath: url.path) ? "ok \(url.path)" : "error capture not written (set MTL_CAPTURE_ENABLED=1)"
+        case "a11y":
+            guard let host = controller?.hostView else { return "error no host" }
+            host.renderNow()
+            let children = (host.accessibilityChildren() as? [NSAccessibilityElement]) ?? []
+            let items: [[String: Any]] = children.map { el in
+                let f = el.accessibilityFrameInParentSpace()
+                return [
+                    "id": el.accessibilityIdentifier() ?? "",
+                    "role": el.accessibilityRole()?.rawValue ?? "",
+                    "label": el.accessibilityLabel() ?? "",
+                    "x": Int(f.minX), "y": Int(f.minY), "w": Int(f.width), "h": Int(f.height),
+                ]
+            }
+            let data = try JSONSerialization.data(withJSONObject: items, options: .sortedKeys)
+            return String(decoding: data, as: UTF8.self)
+        case "ime":
+            // Exercises NSTextInputClient marked text + commit on the active MetalTextField.
+            guard let host = controller?.hostView else { return "error no host" }
+            let parts = rest.split(separator: "|", maxSplits: 1).map(String.init)
+            let marked = parts[0]
+            let committed = parts.count > 1 ? parts[1] : marked
+            host.setMarkedText(marked, selectedRange: NSRange(location: marked.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            let hasMarked = host.hasMarkedText()
+            let mr = host.markedRange()
+            host.renderNow()
+            host.insertText(committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+            let stillMarked = host.hasMarkedText()
+            host.renderNow()
+            return "hasMarked=\(hasMarked) markedLen=\(mr.length) stillMarked=\(stillMarked) text=\(controller?.activeTextField()?.text ?? "")"
         case "quit": press("q", .command); return "quitting"
         default: return "error unknown \(verb)"
         }

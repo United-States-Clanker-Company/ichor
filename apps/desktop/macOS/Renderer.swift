@@ -4,6 +4,15 @@ import Foundation
 struct Renderer: Sendable {
     let executable: URL
 
+    func scene(_ source: Data, width: Int) async throws -> BloodletterScene {
+        let data = try await run(source, arguments: ["scene", String(width)])
+        do {
+            return try BloodletterScene.decode(data)
+        } catch {
+            throw Message("Bloodletter returned an invalid GPU scene.")
+        }
+    }
+
     func render(_ source: Data, width: Int) async throws -> CGImage {
         let data = try await run(source, arguments: ["render", String(width)])
         let dimensions = data.dropFirst("P6\n\(width) ".utf8.count).prefix(5).prefix { $0 != 10 }
