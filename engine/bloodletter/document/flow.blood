@@ -146,6 +146,10 @@ priv fn Scene.block(mut out: Scene, doc: Document, mut fonts: Fonts, pictures: P
             f.gap = s.em(1700)
         }
         .Table => {
+            if block.spans.len() > 0 {
+                let caption = TextStyle { size: s.em(880), tint: .Muted }
+                out.text(doc, mut fonts, mut f, at, caption, 1450, s.em(1000), s.em(400), x, width)?
+            }
             if block.rows.len() > 0 { out.table(doc, mut fonts, mut f, at, x, width)? }
         }
         .Figure => { out.figure(doc, mut fonts, pictures, mut f, at, x, width)? }

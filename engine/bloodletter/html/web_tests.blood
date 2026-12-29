@@ -15,3 +15,10 @@ test "web HTML extractor produces validated PageDocument and interactive control
     assert std.bytes.find(reader_part, 0, reader_part.len(), "Footer words") == reader_part.len()
     assert std.bytes.find(s, 0, s.len(), "https://rivers.test/submit") < s.len()
 }
+
+test "web HTML extractor handles multibyte UTF-8 CJK tags without boundary traps" {
+    let html = "<title>漢字</title><article><h1>漢字の歴史はとても長い物語であり、千年以上続いている</h1><p>漢字は中国で生まれ、東アジアの多くの国で使われてきた文字である。</p></article>"
+    let json = extract_web_page("https://example.test/cjk", html)?
+    let s = std.text.from_utf8_lossy(json)
+    assert std.bytes.find(s, 0, s.len(), "\"page_title\":\"漢字\"") < s.len()
+}

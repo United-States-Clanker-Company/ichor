@@ -292,7 +292,7 @@ priv fn Decoder.block(mut s: Decoder, mut p: std.json.Pull, depth: u64) fails { 
     let misplaced = (code.len() > 0 && block.kind != Kind.Code) ||
         (block.rows.len() > 0 && block.kind != Kind.Table) ||
         (block.picture.is_some() && block.kind != Kind.Figure) ||
-        (block.spans.len() > 0 && block.kind is .Code | .Table | .Rule)
+        (block.spans.len() > 0 && block.kind is .Code | .Rule)
     if misplaced { fail malformed("block carries content its kind does not show") }
     if block.kind is .Code && code.len() > 0 {
         let at = s.doc.spans.len()

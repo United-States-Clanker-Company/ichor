@@ -272,7 +272,7 @@ priv fn parse_web_html(html: str) -> (Vec<WebNode>, Vec<WebCssRule>) {
     let n = html.len()
     while i < n && nodes.len() < MAX_WEB_NODES {
         if html.byte(i) == '<' {
-            if i + 4 <= n && html[i..i + 4] == "<!--" {
+            if i + 4 <= n && html.byte(i + 1) == '!' && html.byte(i + 2) == '-' && html.byte(i + 3) == '-' {
                 let end = std.bytes.find(html, i + 4, n, "-->")
                 i = if end < n { end + 3 } else { n }
                 continue
@@ -582,6 +582,7 @@ struct ExtPic { src: str, width: i64, height: i64, alt: str }
 
 struct Extractor {
     base: str, strip_chrome: bool,
+    skip_title: str = "",
     pics: Vec<ExtPic> = [],
     omit_video: u64 = 0, omit_audio: u64 = 0, omit_iframe: u64 = 0,
     omit_canvas: u64 = 0, omit_svg: u64 = 0, omit_editable: u64 = 0, omit_script: u64 = 0,
@@ -896,6 +897,10 @@ priv fn Extractor.walk_node(mut ex: Extractor, nodes: [WebNode], idx: u64, depth
         collect_inline(nodes, idx, 0, "", ex.base, mut hspans)
         if finish_spans(mut hspans) {
             let lvl = (tag.byte(1) - '0').to_u64()
+            if !wrote && lvl == 1 && !ex.skip_title.is_empty() && plain_text(nodes, idx) == ex.skip_title {
+                ex.skip_title = ""
+                return
+            }
             if wrote { out.push_byte(',') }
             out.push_str("{\"id\":")
             json_str(mut out, ex.next_id())
@@ -1221,7 +1226,8 @@ pub fn extract_web_page(base_url: str, html: [u8]) -> std.bytes.Bytes fails { Re
     let title_tag = find_title_tag(nodes)
     let h1 = find_h1_text(nodes, article_root)
     let og_title = find_meta(nodes, "og:title") ?? ""
-    let doc_title = if readable && !h1.is_empty() && std.bytes.find(title_tag, 0, title_tag.len(), h1[..std.num.min(30u64, h1.len())]) < title_tag.len() {
+    let h1_prefix = h1[..h1.floor_char_boundary(std.num.min(30u64, h1.len()))]
+    let doc_title = if readable && !h1.is_empty() && std.bytes.find(title_tag, 0, title_tag.len(), h1_prefix) < title_tag.len() {
         h1.clone()
     } else if !og_title.is_empty() { og_title.clone() }
     else if !title_tag.is_empty() { title_tag.clone() }
@@ -1233,7 +1239,7 @@ pub fn extract_web_page(base_url: str, html: [u8]) -> std.bytes.Bytes fails { Re
     let site_name = find_meta(nodes, "og:site_name") ?? url_host(base_url)
     let dir_rtl = nodes[article_root].dir_rtl || nodes[body].dir_rtl
 
-    let ex = Extractor { base: base_url.clone(), strip_chrome: true }
+    let ex = Extractor { base: base_url.clone(), strip_chrome: true, skip_title: doc_title.clone() }
     let doc_blocks = std.bytes.Bytes.new()
     let doc_wrote = false
     ex.emit_blocks(nodes, article_root, 0, mut doc_blocks, mut doc_wrote)
