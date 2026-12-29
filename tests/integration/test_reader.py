@@ -235,7 +235,10 @@ class Mac(unittest.TestCase):
         subprocess.run(["xcrun", "clang", "-o", self.work / "stuck", stuck], check=True)
         machine = subprocess.run(["uname", "-m"], capture_output=True, text=True).stdout.strip()
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-warnings-as-errors",
-                        "-target", f"{machine}-apple-macosx14.0", "-O", ROOT / "apps/desktop/macOS/Core/PageDocument.swift", ROOT / "apps/desktop/macOS/Core/Confinement.swift",
+                        "-target", f"{machine}-apple-macosx14.0", "-O", ROOT / "apps/desktop/macOS/Core/PageDocument.swift",
+                        ROOT / "apps/desktop/macOS/Core/Confinement.swift",
+                        ROOT / "apps/desktop/macOS/Core/BloodletterScene.swift",
+                        ROOT / "apps/desktop/macOS/Core/ExtractedWebPage.swift",
                         CLIENT, VISUAL / "renderer.swift", "-o", self.work / "renderer"], check=True)
         run = subprocess.run([self.work / "renderer", READER, client.FONTS, VISUAL / "corpus", self.work / "stuck"],
                              capture_output=True, text=True, timeout=60)
