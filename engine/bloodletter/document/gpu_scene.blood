@@ -1,0 +1,278 @@
+namespace bloodletter
+
+const GPU_SCENE_MAGIC: u32 = 0x424C5343
+const GPU_SCENE_VERSION: u32 = 1
+const MAX_GPU_SCENE: u64 = 67108864
+
+@derive(Copy)
+priv struct GpuRect { x: i64, y: i64, w: i64, h: i64, rgb: i64 }
+
+@derive(Copy)
+priv struct GpuPlate { id: u64, x: i64, y: i64, w: i64, h: i64 }
+
+@derive(Copy)
+priv struct GpuGlyph { x: i64, y: i64, w: u64, h: u64, mask_id: u64, rgb: i64 }
+
+priv fn push_i32_be(mut out: Vec<u8>, v: i64) { out.push_u32_be(v.to_u32()) }
+
+priv fn push_rects(mut out: Vec<u8>, rects: [GpuRect]) {
+    out.push_u32_be(rects.len().to_u32())
+    for r in rects {
+        push_i32_be(mut out, r.x)
+        push_i32_be(mut out, r.y)
+        push_i32_be(mut out, r.w)
+        push_i32_be(mut out, r.h)
+        out.push_u32_be(r.rgb.to_u32())
+    }
+}
+
+priv fn add_area(mut out: Vec<GpuRect>, s: Settings, a: Area, top: i64, bottom: i64) {
+    let x = s.pixels(a.x)
+    let y = s.pixels(a.y)
+    let w = std.num.max(1, s.pixels(a.x + a.w) - x)
+    let h = std.num.max(1, s.pixels(a.y + a.h) - y)
+    if y >= bottom || y + h <= top { return }
+    out.push(GpuRect { x, y, w, h, rgb: s.color(a.tint) })
+}
+
+/// Emits a binary retained GPU scene for device rows `[top, top + rows)` (or the full scene when
+/// `rows == 0`), plus delta 8-bit coverage masks for any glyphs not yet sent in this `ink` epoch.
+/// Coordinates are in document device pixels; the compositor applies the viewport scroll offset.
+pub fn Scene.gpu_scene(s: Scene, mut fonts: Fonts, pictures: Pictures, mut ink: Ink,
+                       top: i64, rows: i64, mut last_epoch: u64, mut out: Vec<u8>) fails { Refused } {
+    let set = s.settings
+    let pw = s.pixel_width()
+    let ph = s.pixel_height()
+    let first = if rows == 0 { 0i64 } else { top }
+    let count = if rows == 0 { ph } else { rows }
+    if count < 1 || first < 0 || first + count > ph { fail malformed("scene range lies outside the page") }
+    let bottom = first + count
+    if ink.revision != fonts.revision {
+        let next_epoch = ink.gpu_epoch + 1
+        ink = Ink { revision: fonts.revision, gpu_epoch: next_epoch, ..Ink.new() }
+    }
+    let start_epoch = ink.gpu_epoch
+    let bg_rects = Vec.new<GpuRect>()
+    let plates = Vec.new<GpuPlate>()
+    let inline_bg = Vec.new<GpuRect>()
+    let glyphs = Vec.new<GpuGlyph>()
+    let fg_rects = Vec.new<GpuRect>()
+    let new_masks = Vec.new<u64>()
+
+    for a in s.areas { add_area(mut bg_rects, set, a, first, bottom) }
+
+    for p in s.plates {
+        let x = set.pixels(p.x)
+        let y = set.pixels(p.y)
+        let w = std.num.max(1, set.pixels(p.x + p.w) - x)
+        let h = std.num.max(1, set.pixels(p.y + p.h) - y)
+        if y >= bottom || y + h <= first { continue }
+        plates.push(GpuPlate { id: pictures.list[p.id].id, x, y, w, h })
+    }
+
+    let above = set.units(first)
+    let below = set.units(bottom)
+    for b in s.bullets {
+        if b.y + 2 * b.size < above || b.y - b.size > below { continue }
+        let x = set.pixels(b.x)
+        let y = set.pixels(b.y)
+        let size = set.pixels(b.size)
+        if size <= 0 { continue }
+        let mid = ink.bullet_mask_id(b.shape, size)
+        let mask = ink.masks[mid]
+        if mask.width == 0 || mask.height == 0 { continue }
+        if ink.gpu_sent[mid] == 0 {
+            ink.gpu_sent[mid] = 1
+            new_masks.push(mid)
+        }
+        glyphs.push(GpuGlyph {
+            x: x + mask.left, y: y + size + mask.top,
+            w: mask.width, h: mask.height, mask_id: mid, rgb: set.color(.Ink)
+        })
+    }
+
+    let i = s.first_line(above - 2 * s.tallest)
+    while i < s.lines.len() && s.lines[i].y < below + s.tallest {
+        let line = s.lines[i]
+        let baseline = set.pixels(line.baseline)
+        for n in line.frags.from..line.frags.to {
+            let frag = s.frags[n]
+            let style = s.styles[frag.style]
+            let x = line.x + frag.x
+            if style.marks & (CODE | MARK) != 0 {
+                let up = style.size * 95 / 100 + style.rise
+                add_area(mut inline_bg, set, Area {
+                    x, y: line.baseline - up, w: frag.width, h: style.size * 130 / 100,
+                    tint: if style.marks & MARK != 0 { .Mark } else { .CodePaper }
+                }, first, bottom)
+            }
+            let thick = std.num.max(hairline(set), style.size * 55 / 1000)
+            if style.marks & UNDERLINE != 0 {
+                add_area(mut inline_bg, set, Area {
+                    x, y: line.baseline + style.size * 14 / 100 - style.rise, w: frag.width, h: thick, tint: style.tint
+                }, first, bottom)
+            }
+            let rgb = set.color(style.tint)
+            let size = style.size * set.scale / 1000
+            let pen = Pen { x: frag.x }
+            let at = frag.text.from
+            while at < frag.text.to {
+                let g = fonts.step(s.text.view_of(), mut at, style, line.tab, mut pen)
+                if g.face == NO_FACE { continue }
+                let quarter = set.pixels((line.x + g.x) * 4)
+                let mid = ink.mask_id(fonts, g.face, g.id, size, (quarter & 3).to_u64())
+                let mask = ink.masks[mid]
+                if mask.width == 0 || mask.height == 0 { continue }
+                if ink.gpu_sent[mid] == 0 {
+                    ink.gpu_sent[mid] = 1
+                    new_masks.push(mid)
+                }
+                glyphs.push(GpuGlyph {
+                    x: (quarter >> 2) + mask.left, y: baseline - set.pixels(g.y) + mask.top,
+                    w: mask.width, h: mask.height, mask_id: mid, rgb
+                })
+            }
+            if style.marks & STRIKE != 0 {
+                add_area(mut fg_rects, set, Area {
+                    x, y: line.baseline - style.size * 28 / 100 - style.rise, w: frag.width, h: thick, tint: style.tint
+                }, first, bottom)
+            }
+        }
+        i += 1
+    }
+
+    let reset = ink.gpu_epoch != last_epoch || ink.gpu_epoch != start_epoch
+    if reset {
+        new_masks.clear()
+        for elem in mut ink.gpu_sent { elem = 0 }
+        for g in glyphs {
+            if g.mask_id < ink.masks.len() && ink.gpu_sent[g.mask_id] == 0 {
+                ink.gpu_sent[g.mask_id] = 1
+                new_masks.push(g.mask_id)
+            }
+        }
+        last_epoch = ink.gpu_epoch
+    }
+
+    let flags = GPU_SCENE_VERSION | (if reset { 0x100u32 } else { 0u32 })
+    out.push_u32_be(GPU_SCENE_MAGIC)
+    out.push_u32_be(flags)
+    out.push_u32_be(pw.to_u32())
+    out.push_u32_be(ph.to_u32())
+    out.push_u32_be(set.color(.Paper).to_u32())
+    out.push_u32_be(ink.gpu_epoch.to_u32())
+
+    push_rects(mut out, bg_rects)
+
+    out.push_u32_be(plates.len().to_u32())
+    for p in plates {
+        out.push_u32_be(p.id.to_u32())
+        push_i32_be(mut out, p.x)
+        push_i32_be(mut out, p.y)
+        push_i32_be(mut out, p.w)
+        push_i32_be(mut out, p.h)
+    }
+
+    push_rects(mut out, inline_bg)
+
+    out.push_u32_be(glyphs.len().to_u32())
+    for g in glyphs {
+        push_i32_be(mut out, g.x)
+        push_i32_be(mut out, g.y)
+        out.push_u16_be(g.w.to_u16())
+        out.push_u16_be(g.h.to_u16())
+        out.push_u32_be(g.mask_id.to_u32())
+        out.push_u32_be(g.rgb.to_u32())
+    }
+
+    push_rects(mut out, fg_rects)
+
+    out.push_u32_be(new_masks.len().to_u32())
+    for mid in new_masks {
+        let m = ink.masks[mid]
+        let bytes = m.width * m.height
+        if out.len() + 8 + bytes > MAX_GPU_SCENE { fail over_limit("GPU scene exceeds 64 MiB") }
+        out.push_u32_be(mid.to_u32())
+        out.push_u16_be(m.width.to_u16())
+        out.push_u16_be(m.height.to_u16())
+        out.push_bytes(ink.coverage[m.at..m.at + bytes])
+    }
+    if out.len() > MAX_GPU_SCENE { fail over_limit("GPU scene exceeds 64 MiB") }
+}
+
+/// Emits the same `BLSC` v1 binary GPU scene for a classic Bloodletter HTML display list, using
+/// 5x8 coverage masks for the built-in bitmap font so Metal draws fixtures without CPU rasterization.
+pub fn display_list_gpu_scene(cmds: [Paint], width: i64, height: i64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    if width < 1 || height < 1 || width > 8192 || height > 8192 { return out }
+    let bg_rects = Vec.new<GpuRect>()
+    let glyphs = Vec.new<GpuGlyph>()
+    let seen = Vec.new<u8>()
+    seen.resize_u8(128, 0)
+    let used_chars = Vec.new<u32>()
+
+    for cmd in cmds {
+        if cmd.x >= width || cmd.y >= height { continue }
+        if cmd.text.is_empty() {
+            bg_rects.push(GpuRect { x: cmd.x, y: cmd.y, w: cmd.w, h: cmd.h, rgb: cmd.color })
+            continue
+        }
+        let s = cmd.scale
+        if s < 1 || s > 1024 || cmd.y + 8 * s <= 0 { continue }
+        let x = cmd.x
+        for c in cmd.text.chars() {
+            if x >= width { break }
+            if x + 5 * s > 0 && c != ' ' {
+                let id: u32 = if c < 128u32 { c } else { 127u32 }
+                if seen[id.to_u64()] == 0 {
+                    seen[id.to_u64()] = 1
+                    used_chars.push(id)
+                }
+                glyphs.push(GpuGlyph {
+                    x, y: cmd.y, w: (5 * s).to_u64(), h: (8 * s).to_u64(),
+                    mask_id: id.to_u64(), rgb: cmd.color
+                })
+            }
+            x += 6 * s
+        }
+    }
+
+    out.push_u32_be(GPU_SCENE_MAGIC)
+    out.push_u32_be(GPU_SCENE_VERSION | 0x100u32)
+    out.push_u32_be(width.to_u32())
+    out.push_u32_be(height.to_u32())
+    out.push_u32_be(0xFFFFFFu32)
+    out.push_u32_be(1u32)
+
+    push_rects(mut out, bg_rects)
+    out.push_u32_be(0u32) // plates
+    out.push_u32_be(0u32) // inline_bg
+
+    out.push_u32_be(glyphs.len().to_u32())
+    for g in glyphs {
+        push_i32_be(mut out, g.x)
+        push_i32_be(mut out, g.y)
+        out.push_u16_be(g.w.to_u16())
+        out.push_u16_be(g.h.to_u16())
+        out.push_u32_be(g.mask_id.to_u32())
+        out.push_u32_be(g.rgb.to_u32())
+    }
+
+    out.push_u32_be(0u32) // fg_rects
+
+    out.push_u32_be(used_chars.len().to_u32())
+    for id in used_chars {
+        let rows = glyph(id)
+        out.push_u32_be(id)
+        out.push_u16_be(5u16)
+        out.push_u16_be(8u16)
+        for row in 0u64..8 {
+            let bits = rows[row]
+            for col in 0u64..5 {
+                let on = (bits & (16u8 >> col.to_u8())) != 0
+                out.push(if on { 255u8 } else { 0u8 })
+            }
+        }
+    }
+    out
+}

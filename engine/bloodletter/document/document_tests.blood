@@ -271,3 +271,25 @@ test "layout settings reject unknown keys and unreasonable values" {
         assert (try decode_settings(bad)).is_err()
     }
 }
+
+test "gpu scene emits header, glyphs and delta masks once per epoch" {
+    let fonts = block_fonts()?
+    let doc = decode_document(page_of(r#"{"id":"p1","kind":"paragraph","spans":[{"t":"Hello world!","m":["strike"],"h":"https://example.com/"}]}"#))?
+    let scene = typeset(doc, mut fonts, Pictures.new(), narrow(40, 2000))?
+    let ink = Ink.new()
+    let epoch = 0u64
+    let first = Vec.new<u8>()
+    scene.gpu_scene(mut fonts, Pictures.new(), mut ink, 0, 0, mut epoch, mut first)?
+    assert first.len() > 48
+    let r = std.bytes.Reader.new(first)
+    assert r.u32_be() == .Some(GPU_SCENE_MAGIC)
+    let flags = r.u32_be() ?? 0
+    assert (flags & 0xFF) == GPU_SCENE_VERSION && (flags & 0x100) != 0
+    let second = Vec.new<u8>()
+    scene.gpu_scene(mut fonts, Pictures.new(), mut ink, 0, 0, mut epoch, mut second)?
+    let r2 = std.bytes.Reader.new(second)
+    assert r2.u32_be() == .Some(GPU_SCENE_MAGIC)
+    let flags2 = r2.u32_be() ?? 0
+    assert (flags2 & 0x100) == 0
+    assert second.len() < first.len()
+}

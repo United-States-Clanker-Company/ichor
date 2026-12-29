@@ -9,7 +9,8 @@ const REFUSED: u8 = 'E'
 /// One document and everything needed to draw it.
 struct Session {
     fonts: bloodletter.Fonts, pictures: bloodletter.Pictures, ink: bloodletter.Ink,
-    doc: Option<bloodletter.Document> = .None, scene: Option<bloodletter.Scene> = .None
+    doc: Option<bloodletter.Document> = .None, scene: Option<bloodletter.Scene> = .None,
+    gpu_epoch: u64 = 0
 }
 
 fn Session.new() -> Session {
@@ -19,7 +20,7 @@ fn Session.new() -> Session {
 /// The largest payload a request may announce. Anything longer cannot be skipped safely.
 fn payload_limit(kind: u8) -> u64 {
     match kind {
-        'F' => 8388609, 'I' => 134217740, 'D' => 4194304, _ => 4096
+        'F' => 8388609, 'I' => 134217740, 'D' => 4194304, 'H' => 4198400, _ => 4096
     }
 }
 
@@ -91,7 +92,7 @@ priv fn Session.reply(mut s: Session, kind: u8, payload: [u8]) -> Vec<u8> fails 
             }
             fail Unready { reason: "layout needs a document" }
         }
-        'B' | 'G' => {
+        'B' | 'G' | 'S' => {
             let r = std.bytes.Reader.new(payload)
             let .Some(top) = r.u32_be() else { fail bad("range request is truncated") }
             let .Some(rows) = r.u32_be() else { fail bad("range request is truncated") }
@@ -104,6 +105,11 @@ priv fn Session.reply(mut s: Session, kind: u8, payload: [u8]) -> Vec<u8> fails 
                     scene.band(mut s.fonts, s.pictures, mut s.ink, top.to_i64(), rows.to_i64(), mut out)?
                     return out
                 }
+                if kind == 'S' {
+                    let out = frame('S')
+                    scene.gpu_scene(mut s.fonts, s.pictures, mut s.ink, top.to_i64(), rows.to_i64(), mut s.gpu_epoch, mut out)?
+                    return out
+                }
                 if s.doc is .Some(doc) {
                     let out = frame('T')
                     out.append_copy(scene.geometry(doc, mut s.fonts, s.pictures, top.to_i64(), rows.to_i64())?.into_vec())
@@ -111,6 +117,17 @@ priv fn Session.reply(mut s: Session, kind: u8, payload: [u8]) -> Vec<u8> fails 
                 }
             }
             fail Unready { reason: "drawing needs a layout" }
+        }
+        'H' => {
+            let r = std.bytes.Reader.new(payload)
+            let .Some(ulen) = r.u32_be() else { fail bad("html request is truncated") }
+            let url_len = ulen.to_u64()
+            if url_len > 4096 || 4 + url_len > payload.len() { fail bad("html base url is out of range") }
+            let base_url = std.text.from_utf8_lossy(payload[4..4 + url_len])
+            let extracted = bloodletter.extract_web_page(base_url, payload[4 + url_len..])?
+            let out = frame('H')
+            out.append_copy(extracted.into_vec())
+            out
         }
         'X' => {
             let (sheet, settings) = bloodletter.decode_sheet(payload)?
