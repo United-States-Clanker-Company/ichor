@@ -1,9 +1,8 @@
-"""Drive a trial copy of the signed app through its real window. Run python3 tests/ui/test_app.py [-k NAME] [--shots DIR]."""
+"""Drive a trial copy of the signed Metal app through its real window. Run python3 tests/ui/test_app.py [-k NAME] [--shots DIR]."""
 import argparse
 import base64
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -54,6 +53,10 @@ def titles(app):
     return [t["title"] for t in app.state["tabs"]]
 
 
+def page_info(app):
+    return json.loads(app("page_info"))
+
+
 def test_keyboard(c):
     """Tabs, palette, find, splits and workspaces from the keyboard alone."""
     a = c.launch()
@@ -67,10 +70,11 @@ def test_keyboard(c):
     a("key escape"); a.wait(lambda s: s["finder"] == "", "find to close")
     a("key cmd+d"); a("wait 150")
     c.go(a, "/three", "Three")
-    assert a.state["panes"] == 2 and a("js document.body.clientWidth < innerWidth + 1") == "1"
+    assert a.state["panes"] == 2 and page_info(a)["paneWidth"] < 700
     c.shot(a, "split")
     a("key cmd+ctrl+["); a("until Home")
-    assert int(a("js innerWidth")) < 700 and a("js document.hidden") == "0", "the first pane must still show its page"
+    info = page_info(a)
+    assert info["paneWidth"] < 700 and info["painted"] is True, "the first pane must still show its page"
     a("key cmd+ctrl+]"); a("until Three")
     a("key cmd+ctrl+w"); assert a.state["panes"] == 1
     a("key cmd+opt+p"); assert [t["pinned"] for t in a.state["tabs"]][0], "pinned tabs come first"
@@ -87,7 +91,7 @@ def test_restore(c):
     """Tabs, order, panes, scroll and back history survive a quit and a kill."""
     a = c.launch()
     c.go(a, "/", "Home"); a("key cmd+l"); a(f"type {c.site.origin}/n/7"); a("key return"); a("until Page 7")
-    a("js scrollTo(0, 1500)")
+    a("scroll 1500")
     c.go(a, "/two", "Two", new=True); a("key cmd+opt+p")
     a("key cmd+t"); a("key cmd+1"); a("until Two"); a("key cmd+2"); a("until Page 7"); a("wait 700")
     before = [(t["title"], t["pinned"], t["focused"]) for t in a.state["tabs"]]
@@ -97,12 +101,12 @@ def test_restore(c):
     assert [(t["title"], t["pinned"], t["focused"]) for t in a.state["tabs"]] == before, a.state["tabs"]
     assert [t["state"] for t in a.state["tabs"]] == ["archived", "active", "warm"]
     a("wait 300")
-    assert abs(float(a("js scrollY")) - 1500) < 3, a("js scrollY")
-    a("js scrollTo(0, 800)")
+    assert abs(float(page_info(a)["scrollY"]) - 1500) < 3, page_info(a)["scrollY"]
+    a("scroll 800")
     a.quit()
     a = c.launch()
     a("until Page 7"); a("wait 300")
-    assert abs(float(a("js scrollY")) - 800) < 3
+    assert abs(float(page_info(a)["scrollY"]) - 800) < 3
     a("key cmd+["); a("until Home")
     a.quit()
 
@@ -156,16 +160,16 @@ def test_downloads(c):
         db.execute("INSERT OR REPLACE INTO settings VALUES('settings', ?)", ('{"downloadFolder": "%s"}' % folder,))
     a = c.launch()
     c.go(a, "/file", "File")
-    a("js document.getElementById('q').click()")
+    a("pageclick #q")
     a.wait(lambda s: s["downloads"] and s["downloads"][0]["state"] == "finished", "the quick download")
     assert (folder / "quick.txt").read_bytes() == b"quick"
     mark = subprocess.run(["xattr", "-p", "com.apple.quarantine", folder / "quick.txt"], capture_output=True, text=True).stdout
     assert mark.startswith("0081;"), f"missing quarantine: {mark!r}"
-    a("js document.getElementById('e').click()")
+    a("pageclick #e")
     a.wait(lambda s: s["downloads"][0]["state"] == "finished" and len(s["downloads"]) == 2, "the hostile name")
     name = a.state["downloads"][0]["name"]
     assert not name.startswith(".") and "\u202e" not in name and (folder / name).exists() and not (c.work / name).exists(), name
-    a("js document.getElementById('d').click()")
+    a("pageclick #d")
     a.wait(lambda s: s["downloads"][0]["name"] == "slow.bin" and s["downloads"][0]["received"] > 200000, "progress")
     a("command view.downloads"); c.shot(a, "downloads")
     a("download cancel"); a.wait(lambda s: s["downloads"][0]["state"] == "cancelled", "cancelling")
@@ -181,21 +185,19 @@ def test_downloads(c):
 
 
 def test_pages(c):
-    """Windows, dialogs, sign-in, blocked schemes and failures."""
+    """New-tab links, HTTP sign-in, blocked local schemes, external-app prompts and failures."""
     a = c.launch()
-    c.go(a, "/popup", "Popup"); a("wait 500")
-    assert a("js window.blocked") == "1" and len(titles(a)) == 1, "a page may not open windows by itself"
-    a("js document.getElementById('p').getBoundingClientRect().x"); a("pageclick #p"); a("until Child of Popup")
-    a("js close()"); a.wait(lambda s: len(s["tabs"]) == 1, "the child to close itself")
-    c.go(a, "/dialogs", "Dialogs"); a("pageclick #a"); a.wait(lambda s: s["prompts"], "the confirm dialog")
-    c.shot(a, "dialog")
-    a("key cmd+t"); assert not a.state["prompts"], "a hidden page's dialog stays in its tab"
-    a("key cmd+w"); a("wait 600"); a("key return"); a.wait(lambda s: s["tabs"][0]["title"] == "Confirmed true", "the answer to arrive")
-    a("key cmd+l"); a(f"type {c.site.origin}/private-area"); a("key return"); a.wait(lambda s: s["prompts"], "the sign-in prompt"); a("wait 600")
+    c.go(a, "/", "Home")
+    a("pageclick #b"); a("until Three")
+    assert len(titles(a)) == 2, titles(a)
+    a("key cmd+w"); a("until Home")
+    a("key cmd+l"); a(f"type {c.site.origin}/private-area"); a("key return"); a.wait(lambda s: s["prompts"], "the sign-in prompt"); a("wait 300")
     c.shot(a, "sign-in")
+    a("key cmd+t"); assert not a.state["prompts"], "a hidden page's prompt stays in its tab"
+    a("key cmd+w"); a("wait 300")
     a("type ada"); a("key tab"); a("type secret"); a("key return"); a("until Signed in")
     c.go(a, "/file", "File"); hits = len(c.site.hits)
-    a("js document.getElementById('l').click()"); a("wait 300")
+    a("pageclick #l"); a("wait 300")
     assert a.state["address"].endswith("/file") and len(c.site.hits) == hits, "a website may not open local files"
     a("key cmd+l"); a(f"type {c.site.origin}/drop"); a("key return")
     a.wait(lambda s: "Couldn" in a("failure"), "the failure page"); c.shot(a, "failure")
@@ -221,19 +223,20 @@ def test_profiles(c):
 
 
 def test_lifecycle(c):
-    """Idle tabs rest and return in place. Tabs with work in them do not."""
+    """Idle tabs rest and return in place. Tabs with unsaved text do not."""
     a = c.launch()
-    c.go(a, "/n/1", "Page 1"); a("js scrollTo(0, 1200)")
-    c.go(a, "/two", "Two", new=True); a("focus"); a("js document.getElementById('t').focus()"); a("type draft")
-    c.go(a, "/media", "Media", new=True); a("pageclick button"); a("until Playing")
+    c.go(a, "/n/1", "Page 1"); a("scroll 1200")
+    c.go(a, "/two", "Two", new=True); a("control t draft")
     c.go(a, "/three", "Three", new=True)
     a("sweep 2")
     states = {t["title"]: t["state"] for t in a.state["tabs"]}
-    assert states == {"Page 1": "archived", "Two": "warm", "Playing": "warm", "Three": "active"}, states
+    assert states == {"Page 1": "archived", "Two": "warm", "Three": "active"}, states
     a("key cmd+1"); a("until Page 1"); a("wait 200")
-    assert abs(float(a("js scrollY")) - 1200) < 3
-    a("key cmd+2"); assert a("js document.getElementById('t').value") == "draft"
-    a("js document.getElementById('t').value = ''"); a("key cmd+1"); a("sweep 2")
+    assert abs(float(page_info(a)["scrollY"]) - 1200) < 3
+    a("key cmd+2")
+    ctrls = {x["elem_id"]: x["value"] for x in page_info(a)["controls"]}
+    assert ctrls.get("t") == "draft", ctrls
+    a("control t "); a("key cmd+1"); a("sweep 2")
     assert {t["title"]: t["state"] for t in a.state["tabs"]}["Two"] == "archived", "cleared text needs no protection"
     # A tab chosen while it is being put to rest must come back live.
     for _ in range(5):
@@ -243,13 +246,15 @@ def test_lifecycle(c):
 def test_recall(c):
     """A phrase and a time find the page and its passage. Private, excluded and sign-in pages are never kept."""
     a = c.launch()
-    c.go(a, "/article", "How storage engines find rows - Example Press"); a("js scrollTo(0, 1400)")
+    c.go(a, "/article", "How storage engines find rows - Example Press"); a("scroll 1400")
     a("remembered cinnamon")
     c.go(a, "/login", "Login", new=True); a("wait 2200")
     a("key cmd+y"); a("wait 200"); a("type cinnamon llama today"); a("wait 400"); c.shot(a, "recall")
     a("key return"); a("until How storage engines find rows - Example Press"); a("wait 400")
-    top = float(a("js [...document.querySelectorAll('p')].find(p => p.textContent.includes('cinnamon')).getBoundingClientRect().top"))
-    assert 0 <= top < 760, f"the passage should be on screen, not at {top}"
+    info = page_info(a)
+    match = next(b for b in info["blocks"] if "cinnamon" in b["text"].lower())
+    top = match["y"] - info["scrollY"]
+    assert 0 <= top < 760, f"the passage should be on screen, not at {top} (scrollY={info['scrollY']}, y={match['y']})"
     a("key cmd+y"); a("wait 300"); c.shot(a, "history")
     a("key escape")
     a("key cmd+shift+n"); a.wait(lambda s: s["private"], "a private window")
@@ -264,7 +269,7 @@ def test_recall(c):
 
 
 def test_reader(c):
-    """Bloodletter draws articles, WebKit takes what it cannot, and saved copies open with the site gone."""
+    """Bloodletter draws articles in Metal, refuses unsupported scripts explicitly, and opens saved copies offline."""
     a = c.launch()
     c.go(a, "/article", "How storage engines find rows - Example Press")
     a("key cmd+shift+r"); a.wait(lambda s: "bloodletter" in a("reader"), "the reader"); a("wait 300"); c.shot(a, "reader")
@@ -277,7 +282,10 @@ def test_reader(c):
     a("key cmd+="); a("key cmd+="); a.wait(lambda s: int(a("reader").split("height=")[1]) > tall, "larger text")
     a("key cmd+0"); a("key cmd+shift+r"); assert a("reader") == "none"
     a("key cmd+shift+s"); a("wait 1500")
-    c.go(a, "/cjk", "漢字"); a("key cmd+shift+r"); a.wait(lambda s: "webkit" in a("reader"), "the WebKit fallback"); a("wait 300"); c.shot(a, "reader-fallback")
+    c.go(a, "/cjk", "漢字")
+    assert "Bloodletter cannot render" in a("failure"), a("failure")
+    a("key cmd+shift+r"); a.wait(lambda s: "failed" in a("reader"), "explicit refusal without WebKit"); a("wait 300"); c.shot(a, "reader-unsupported")
+    assert "webkit" not in a("reader").lower(), a("reader")
     c.site.shutdown(); c.site.server_close()
     a("opensaved"); a.wait(lambda s: "bloodletter" in a("reader"), "the saved copy"); a("wait 200"); c.shot(a, "saved")
     assert [t["title"] for t in a.state["tabs"] if t["focused"]] == ["How storage engines find rows"]
@@ -317,29 +325,27 @@ def test_scale(c):
 
 
 def test_crashes(c):
-    """A page whose process dies keeps its history. One that keeps dying stops reloading."""
+    """A page whose renderer fails keeps its history. One that keeps failing stops reloading."""
     a = c.launch()
-    c.go(a, "/", "Home"); a("key cmd+l"); a(f"type {c.site.origin}/n/7"); a("key return"); a("until Page 7"); a("js scrollTo(0, 1500)"); a("wait 700")
+    c.go(a, "/", "Home"); a("key cmd+l"); a(f"type {c.site.origin}/n/7"); a("key return"); a("until Page 7"); a("scroll 1500"); a("wait 700")
     c.go(a, "/two", "Two", new=True); a("killweb 0")
     assert [t["title"] for t in a.state["tabs"]] == ["Page 7", "Two"], titles(a)
     a.quit(); a = c.launch(); a("until Two"); a("key cmd+1"); a("until Page 7"); a("wait 300")
-    assert abs(float(a("js scrollY")) - 1500) < 3; a("key cmd+["); a("until Home")
+    assert abs(float(page_info(a)["scrollY"]) - 1500) < 3; a("key cmd+["); a("until Home")
     a("killweb 0"); a("until Home"); a("killweb 0"); a("wait 300")
     assert "twice in a row" in a("failure"), a("failure")
 
 
 def test_other_windows(c):
-    """Settings keeps its own keys, pages get the ones Ichor cannot use, and a click focuses a pane."""
+    """Settings keeps its own keys, shortcut recording isolates keys, and a click focuses a pane."""
     a = c.launch()
     c.go(a, "/three", "Three"); c.go(a, "/two", "Two", new=True)
-    a("js window.keys = []; addEventListener('keydown', e => { if (e.metaKey) keys.push(e.key) }); 1"); a("focus")
-    a("key cmd+s"); a("key cmd+e"); a("wait 200"); assert a("js keys.join()") == "s,e", a("js keys.join()")
-    a("key cmd+opt+shift+up"); a("key cmd+d"); a("wait 200"); c.go(a, "/n/5", "Page 5")
+    a("key cmd+d"); a("wait 200"); c.go(a, "/n/5", "Page 5")
     a("paneclick 0"); assert next(t["title"] for t in a.state["tabs"] if t["focused"]) == "Two", "a click must focus its pane"
     count = len(titles(a))
     assert a("record cmd+t") == "⌘T" and len(titles(a)) == count, "a key being recorded must not run"
     assert a("record escape") == "cancelled"; a("key cmd+t"); a("wait 100"); a("key cmd+w"); assert len(titles(a)) == count, "keys work again afterwards"
-    a("key cmd+,"); a("wait 700"); assert "Settings" in a("windows"), a("windows"); c.shot(a, "settings")
+    a("key cmd+,"); a("wait 500"); assert "Settings" in a("windows"), a("windows"); c.shot(a, "settings")
     a("key cmd+t"); a("wait 200"); assert len(titles(a)) == count, "⌘T in Settings must not open a tab"
     a("key cmd+w"); a("wait 400")
     assert len(titles(a)) == count and "Settings" not in a("windows"), "⌘W closes Settings, not a tab: " + a("windows")
@@ -355,38 +361,33 @@ def test_not_reopening(c):
 
 
 def test_posing(c):
-    """A page cannot borrow another site's address, and Return never grants it anything."""
+    """A pending load cannot spoof the address bar, and Return never grants an external-app prompt."""
     a = c.launch()
     other = c.site.origin.replace("127.0.0.1", "localhost")
-    c.site.pages["/pose"] = f"""<title>Pose</title><h1>Still here</h1><button id=p onclick="w=open('{other}/three');setTimeout(()=>{{w.location='about:blank';setTimeout(()=>{{w.document.body.innerHTML='Sign in to your bank';w.document.title='Bank'}},400)}},900)">Go</button>"""
-    c.site.pages["/spa"] = "<title>App</title><h1>App</h1>"
-    c.go(a, "/pose", "Pose"); a(f"js location = '{other}/hang'"); a("wait 700")
+    c.go(a, "/file", "File")
+    a("key cmd+l"); a(f"type {other}/hang"); a("key return"); a("wait 600")
     assert a.state["address"].startswith(c.site.origin), "a pending address must not show over the old page: " + a.state["address"]
-    a("key cmd+t"); c.go(a, "/pose", "Pose"); a("pageclick #p"); a("wait 2200")
-    assert not a.state["address"].startswith(other), a.state["address"]
-    c.go(a, "/spa", "App", new=True); a("js history.pushState({}, '', '/spa/inbox?m=1'); document.title = 'Inbox'"); a("until Inbox")
-    assert a.state["address"].endswith("/spa/inbox?m=1"), a.state["address"]
-    a("js history.back()"); a("wait 300"); assert a.state["address"].endswith("/spa"), a.state["address"]
-    a("js navigator.permissions; location = 'mailto:a@example.org'"); a.wait(lambda s: s["prompts"], "the open-app question")
-    a("wait 700"); a("key return"); a("wait 200"); assert a.state["prompts"], "Return must not open another app"
+    c.go(a, "/file", "File")
+    a("pageclick #m"); a.wait(lambda s: s["prompts"], "the open-app question")
+    a("wait 300"); a("key return"); a("wait 200"); assert a.state["prompts"], "Return must not open another app"
     a("key escape"); a.wait(lambda s: not s["prompts"], "Escape to decline")
-    a("js location = 'mailto:b@example.org'"); a("wait 400"); assert not a.state["prompts"], "one question a visit without a click"
+    a("pageclick #m"); a("wait 400"); assert not a.state["prompts"], "one question a visit"
 
 
 def test_forgetting(c):
-    """Excluding or forgetting a site reaches back entries, downloads, the backup and pictures."""
+    """Excluding or forgetting a site reaches back entries, downloads, the backup and Metal previews."""
     a = c.launch(); a.quit()
     with sqlite3.connect(c.home / "Library.sqlite") as db:
         db.execute("INSERT OR REPLACE INTO settings VALUES('settings', ?)", ('{"downloadFolder": "%s"}' % (c.work / "saved"),))
     a = c.launch()
     other = c.site.origin.replace("127.0.0.1", "localhost")
     a("key cmd+l"); a(f"type {other}/n/back-canary"); a("key return"); a("until Page back-canary")
-    a("js const l = document.createElement('a'); l.href = '/quick.txt?download-canary'; document.body.append(l); l.click()")
+    a(f"startdownload {other}/quick.txt?download-canary")
     a.wait(lambda s: s["downloads"] and s["downloads"][0]["state"] == "finished", "the download")
     a("key cmd+l"); a(f"type {c.site.origin}/three"); a("key return"); a("until Three")
     a("key cmd+t"); a("key cmd+1"); a("until Three"); a("key cmd+w")
     a("key cmd+l"); a(f"type {other}/n/open-canary"); a("key return"); a("until Page open-canary"); a("key cmd+t"); a("sweep 2")
-    pictures = list(c.home.glob("Profiles/*/Previews/*.jpg")); assert pictures, "a resting tab has a picture"
+    pictures = list(c.home.glob("Profiles/*/Previews/*.jpg")); assert pictures, "a resting tab has a Metal preview picture"
     c.go(a, "/login", "Login"); a("key cmd+t"); a("sweep 2"); assert len(list(c.home.glob("Profiles/*/Previews/*.jpg"))) == len(pictures), "a sign-in page leaves no picture"
     a("wait 700")
     held = lambda word: subprocess.run(["grep", "-rlaE", word, c.home], capture_output=True, text=True).stdout
@@ -398,16 +399,14 @@ def test_forgetting(c):
 
 
 def test_hostile_reader(c):
-    """Endless pictures are cut off, and links in the WebKit fallback open as ordinary tabs."""
+    """Endless picture streams are cut off, and unsupported scripts fail explicitly without WebKit."""
     a = c.launch()
     other = c.site.origin.replace("127.0.0.1", "localhost")
     c.site.pages["/heavy"] = f"<title>Heavy</title><article><h1>漢字</h1><p><a id=x href='{other}/three'>漢字のリンク</a></p>" + "<p>漢字は中国で生まれ、東アジアの多くの国で使われてきた文字である。長い歴史がある。</p>" * 14 + f"<img src='{other}/endless.png' width=300 height=160></article>"
     c.go(a, "/heavy", "Heavy"); a("key cmd+shift+r")
-    a.wait(lambda s: "webkit" in a("reader"), "the fallback", 15)
+    a.wait(lambda s: "failed" in a("reader"), "explicit refusal", 15)
     time.sleep(1); sent = c.site.endless; time.sleep(1)
     assert c.site.endless == sent and sent < 64 << 20, f"the stream must stop, but {sent >> 20} MB were read"
-    a("readerclick"); a("until Three")
-    assert a.state["address"].startswith(other) and len(titles(a)) == 2, a.state["address"]
 
 
 def test_automation_ends(c):
@@ -417,8 +416,10 @@ def test_automation_ends(c):
     c.site.pages["/contact"] = "<title>Contact</title><form><label>Name <input id=n name=n></label><button>Send message</button></form>"
     a(f"automate {c.site.origin}"); a("wait 300"); assert "approval" in a("automation")
     a("key cmd+w"); a("wait 200"); assert "cancelled" in a("automation"), a("automation")
-    c.site.pages["/contact"] = "<title>Contact</title><script>setTimeout(()=>location='/attach',50)</script><form><label>Name <input name=n></label><button>Send message</button></form>"
-    a("automation reset"); a(f"automate {c.site.origin}"); a("wait 700"); a("automation allow"); a("wait 300")
+    c.site.pages["/contact"] = "<title>Contact</title><form action='/attach'><label>Name <input name=n></label><button>Send message</button></form>"
+    a("automation reset"); a(f"automate {c.site.origin}"); a("wait 400")
+    a("automation allow"); a.wait(lambda s: "Send message" in a("automation"), "submit approval")
+    a("automation allow"); a("wait 300")
     assert "stopped" in a("automation") and not a.state["downloads"], a("automation")
 
 
@@ -431,9 +432,11 @@ def test_automation(c):
     a(f"automate {c.site.origin}")
     a("wait 300"); assert "approval" in a("automation"), a("automation")
     c.shot(a, "automation-approval")
-    assert a("js document.getElementById('n').value") == "", "nothing is typed before approval"
+    ctrls = {x["elem_id"]: x["value"] for x in page_info(a)["controls"]}
+    assert ctrls.get("n") == "", "nothing is typed before approval"
     a("automation allow"); a.wait(lambda s: "Send message" in a("automation"), "the submit approval")
-    assert a("js document.getElementById('n').value") == "Ada" and not [h for h in c.site.hits if h.startswith("/two")]
+    ctrls = {x["elem_id"]: x["value"] for x in page_info(a)["controls"]}
+    assert ctrls.get("n") == "Ada" and not [h for h in c.site.hits if h.startswith("/two")]
     a("automation allow"); a.wait(lambda s: "finished" in a("automation"), "the run to end"); a("until Two")
     assert [h for h in c.site.hits if h.startswith("/two")] == ["/two?n=Ada"]
     c.shot(a, "automation-done")
@@ -453,6 +456,32 @@ def test_research(c):
     assert "sequential scan" in body and "How are ranges read?" in body and "Footer words" not in body and "needle" not in body, body[:300]
     c.shot(a, "research-review")
     assert not [h for h in c.site.hits if "api" in h]
+
+
+def test_metal_runtime(c):
+    """Metal owns every pixel, idle windows submit zero frames, IME & accessibility work, and zero WebKit loads."""
+    a = c.launch()
+    c.go(a, "/three", "Three")
+    a("wait 350")
+    stats1 = json.loads(a("gpu_stats"))
+    assert stats1["hasMetalLayer"] is True and stats1["framesSubmitted"] > 0 and stats1["lastDrawCalls"] > 0, stats1
+    # Static window with no active animations must submit zero unnecessary frames.
+    a("wait 700")
+    stats2 = json.loads(a("gpu_stats"))
+    assert stats2["framesSubmitted"] == stats1["framesSubmitted"], f"idle frames submitted: {stats1['framesSubmitted']} -> {stats2['framesSubmitted']}"
+    # Native macOS IME composition & commit via NSTextInputClient.
+    a("key cmd+l")
+    ime = a("ime かんじ|漢字")
+    assert "hasMarked=true" in ime and "markedLen=3" in ime and "stillMarked=false" in ime and "text=漢字" in ime, ime
+    a("key escape")
+    # Accessibility children match presented Metal chrome/document geometry.
+    nodes = json.loads(a("a11y"))
+    assert len(nodes) >= 5 and any(n["role"] == "AXTextField" for n in nodes), nodes[:10]
+    # Runtime loaded images contain zero WebKit, SwiftUI, or JavaScriptCore frameworks.
+    mapped = subprocess.run(["lsof", "-p", str(a.process.pid)], capture_output=True, text=True).stdout
+    for forbidden in ("WebKit.framework", "SwiftUI.framework", "JavaScriptCore.framework", "WebCore.framework"):
+        assert forbidden not in mapped, f"forbidden framework loaded at runtime: {forbidden}"
+    a.quit()
 
 
 def main():

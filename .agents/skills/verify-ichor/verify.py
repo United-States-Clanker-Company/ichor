@@ -17,37 +17,43 @@ from app import App, build  # noqa: E402
 from site_ import serve  # noqa: E402
 
 STARTPAGE_RUNNER = r"""
-import AVFoundation
 import AppKit
-import SwiftUI
+import Foundation
+import QuartzCore
 
 @MainActor enum VerifyStartPageRunner {
     static var started = false
 
-    static func layers(in window: NSWindow) -> [AVPlayerLayer] {
-        var found: [AVPlayerLayer] = []
+    static func metalLayers(in window: NSWindow) -> [CAMetalLayer] {
+        var found: [CAMetalLayer] = []
         var seen: Set<ObjectIdentifier> = []
         func walk(_ layer: CALayer) {
             let id = ObjectIdentifier(layer)
             guard seen.insert(id).inserted else { return }
-            if let playerLayer = layer as? AVPlayerLayer { found.append(playerLayer) }
+            if let metal = layer as? CAMetalLayer { found.append(metal) }
             for child in layer.sublayers ?? [] { walk(child) }
         }
         if let root = window.contentView?.layer { walk(root) }
         return found
     }
 
-    static func report(_ window: NSWindow) -> [String: Any] {
-        let all = layers(in: window)
+    static func report(_ window: NSWindow, _ browser: Browser) -> [String: Any] {
+        let ctrl = window.windowController as? BrowserWindowController
+        let startPanes = ctrl?.visibleStartPaneCount ?? browser.workspace.visible.filter { $0.url == nil && $0.reader == nil }.count
+        let ready = (Etching.hasVideoFrame || Etching.stillReady != nil) ? startPanes : 0
+        let visible = (Etching.hasVideoFrame && Etching.isPlaying) ? startPanes : 0
         return [
             "hasPlayer": Etching.hasPlayer,
             "isPlaying": Etching.isPlaying,
-            "layerCount": all.count,
-            "readyCount": all.filter(\.isReadyForDisplay).count,
-            "visibleCount": all.filter { $0.opacity > 0.99 }.count,
-            "muted": all.first?.player?.isMuted ?? false,
-            "preventsSleep": all.first?.player?.preventsDisplaySleepDuringVideoPlayback ?? true,
-            "time": all.first?.player?.currentTime().seconds ?? -1.0,
+            "metalLayerCount": metalLayers(in: window).count,
+            "layerCount": startPanes,
+            "readyCount": ready,
+            "visibleCount": visible,
+            "hasVideoFrame": Etching.hasVideoFrame,
+            "framesSubmitted": MetalContext.shared.stats.framesSubmitted,
+            "muted": Etching.isMuted,
+            "preventsSleep": Etching.preventsDisplaySleep,
+            "time": Etching.currentTimeSeconds,
             "windowNumber": window.windowNumber,
         ]
     }
@@ -59,7 +65,7 @@ import SwiftUI
         Task {
             @MainActor func emit(_ phase: String, _ window: NSWindow) async {
                 let data = try! JSONSerialization.data(
-                    withJSONObject: ["phase": phase, "pid": getpid(), "state": report(window)],
+                    withJSONObject: ["phase": phase, "pid": getpid(), "state": report(window, browser())],
                     options: .sortedKeys
                 )
                 print(String(decoding: data, as: UTF8.self))
@@ -71,7 +77,7 @@ import SwiftUI
             Focus.move(to: win)
             let deadline = ContinuousClock.now + .seconds(4)
             while ContinuousClock.now < deadline {
-                let r = report(win)
+                let r = report(win, browser())
                 if (r["isPlaying"] as? Bool) == true && (r["readyCount"] as? Int) == 1 && (r["visibleCount"] as? Int) == 1 {
                     break
                 }
@@ -84,7 +90,7 @@ import SwiftUI
             _ = Commands.run("pane.right", in: browser())
             let splitDeadline = ContinuousClock.now + .seconds(3)
             while ContinuousClock.now < splitDeadline {
-                let r = report(win)
+                let r = report(win, browser())
                 if (r["layerCount"] as? Int) == 2 && (r["readyCount"] as? Int) == 2 && (r["visibleCount"] as? Int) == 2 {
                     break
                 }
@@ -102,7 +108,7 @@ import SwiftUI
             browser().newTab()
             let resumeDeadline = ContinuousClock.now + .seconds(3)
             while ContinuousClock.now < resumeDeadline {
-                let r = report(win)
+                let r = report(win, browser())
                 if (r["isPlaying"] as? Bool) == true && (r["readyCount"] as? Int) == 1 && (r["visibleCount"] as? Int) == 1 {
                     break
                 }

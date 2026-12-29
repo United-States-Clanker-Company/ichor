@@ -1,5 +1,5 @@
-import SwiftUI
-import WebKit
+import AppKit
+import Foundation
 
 /// Rules that need no window. Run with tests/unit/run.sh.
 @main struct BrowserTests {
@@ -128,7 +128,7 @@ import WebKit
         var seen: [Shortcut: String] = [:]
         for command in Commands.all {
             guard let shortcut = command.shortcut else { continue }
-            expect(shortcut.isUsable && shortcut.native != nil, "\(command.id) has an unusable shortcut")
+            expect(shortcut.isUsable && !shortcut.menuKeyEquivalent.isEmpty, "\(command.id) has an unusable shortcut")
             expect(seen[shortcut] == nil, "\(command.id) and \(seen[shortcut] ?? "") share \(shortcut.label)")
             seen[shortcut] = command.id
         }
@@ -191,12 +191,18 @@ import WebKit
         rejects(document(Array(repeating: #"{"id":"a","kind":"rule"}"#, count: 20_001).joined(separator: ",")), "too many blocks")
         rejects(document(#"{"id":"a","kind":"figure","image":{"width":-1,"height":5,"alt":""}}"#), "negative sizes")
         rejects(Data(repeating: 32, count: 5 << 20), "too many bytes")
-        let markup = try! PageDocument.validated(document(#"{"id":"a","kind":"paragraph","spans":[{"t":"<img src=x onerror=alert(1)>"}]},{"id":"b","kind":"figure","image":{"width":9,"height":9,"alt":"\"><script>"}}"#)).markup(style: "")
-        expect(!markup.contains("<script") && !markup.contains("<img"), "markup is escaped")
-        expect(markup.contains("Picture not included"), "missing pictures are named")
         var later = good
         later.captured = 99
         expect(later.revision == good.revision, "capture time does not change the revision")
+        // Verify BloodletterScene boundary validation rejects malformed GPU scenes safely.
+        expect((try? BloodletterScene.decode(Data("NOPE".utf8))) == nil, "rejects bad scene magic")
+        expect((try? BloodletterScene.decode(Data("BLSC\u{00}\u{00}".utf8))) == nil, "rejects truncated scene header")
+        var huge = Data("BLSC".utf8)
+        let v1: UInt32 = 1, wHuge: UInt32 = 999999, hOk: UInt32 = 100, zero: UInt32 = 0
+        for var n in [v1, wHuge, hOk, zero, zero, zero, zero, zero, zero, zero] {
+            huge.append(Data(bytes: &n, count: 4))
+        }
+        expect((try? BloodletterScene.decode(huge)) == nil, "rejects oversized GPU scene dimensions")
     }
 
     static func library() async throws {
@@ -264,14 +270,10 @@ import WebKit
             <footer><p>Footer words that should not be part of the article at all, however long they are.</p></footer>
             """
         let context = WebContext(profile: Profile(name: "Test"), library: nil)
-        let page = WebPage(.window(context.configuration()), context: context)
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 900, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = page.view
-        window.orderBack(nil)
+        let page = WebPage(.blank, context: context)
         page.start()
-        page.view.loadHTMLString(html, baseURL: URL(string: "https://rivers.test/study"))
+        page.loadHTML(html, url: URL(string: "https://rivers.test/study")!)
         try await page.settle()
-        while page.title.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         let found = try await page.capture()
         let document = found.document, text = document.passages.map(\.text).joined(separator: "\n")
         expect(document.title == "A Study of Rivers" && document.site == "River Notes" && document.byline == "A. Writer", "\(document.title) \(document.site ?? "") \(document.byline ?? "")")
@@ -287,7 +289,7 @@ import WebKit
         expect(table.rows!.count == 3 && table.rows![1][0].rowspan == 2 && table.rows![0][0].header == true && table.spans![0].t == "Flow", "tables keep their shape")
         expect(document.omitted.contains(.init(kind: "video", count: 1)) && document.omitted.contains(.init(kind: "editable text", count: 1)), "\(document.omitted)")
         expect(found.readable && !found.sensitive, "an article is readable")
-        expect(try await page.view.evaluateJavaScript("typeof ichor") as? String == "undefined", "the page cannot see Ichor's script")
+        expect(page.extracted?.scripts == 1, "script elements are counted and never executed")
         page.close()
     }
 }

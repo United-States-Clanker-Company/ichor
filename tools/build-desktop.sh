@@ -29,8 +29,23 @@ engine=$!
     iconutil -c icns "$icons" -o "$bundle/Resources/Ichor.icns"
 ) &
 artwork=$!
+# Guard against forbidden embedded web engines or SwiftUI returning to Ichor.
+if grep -rnE '(^|[^[:alnum:]_])(import[[:space:]]+(WebKit|SwiftUI|JavaScriptCore)|WKWebView|WKNavigation|NSHostingView|NSHostingController)([^[:alnum:]_]|$)' "$native" >/dev/null; then
+    echo "FAIL: forbidden WebKit/SwiftUI/JavaScriptCore reference found in $native" >&2
+    grep -rnE '(^|[^[:alnum:]_])(import[[:space:]]+(WebKit|SwiftUI|JavaScriptCore)|WKWebView|WKNavigation|NSHostingView|NSHostingController)([^[:alnum:]_]|$)' "$native" >&2
+    exit 1
+fi
 xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O -wmo -num-threads 4 \
     $(find "$native" -name '*.swift') -o "$bundle/MacOS/Ichor"
+if otool -L "$bundle/MacOS/Ichor" | grep -E 'WebKit|SwiftUI|JavaScriptCore|WebCore|libswiftWebKit' >/dev/null; then
+    echo "FAIL: forbidden framework linked into Ichor binary:" >&2
+    otool -L "$bundle/MacOS/Ichor" | grep -E 'WebKit|SwiftUI|JavaScriptCore|WebCore|libswiftWebKit' >&2
+    exit 1
+fi
+if ! otool -L "$bundle/MacOS/Ichor" | grep -F 'Metal.framework' >/dev/null; then
+    echo "FAIL: Metal.framework is not linked into Ichor binary" >&2
+    exit 1
+fi
 wait "$engine"
 wait "$artwork"
 # Ad hoc by default. A real identity lets macOS remember permissions between builds.

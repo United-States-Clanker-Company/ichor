@@ -1,13 +1,5 @@
 import AppKit
-import SwiftUI
-
-// The app defines these beside its windows. The views need nothing else from it.
-extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double(hex >> 16) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
-    }
-    static let ink = Color(hex: 0x06090C), chrome = Color(hex: 0x111519), garnet = Color(hex: 0xFF354C)
-}
+import Foundation
 
 struct Services: Sendable {
     let helper: URL

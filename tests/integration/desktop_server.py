@@ -1,4 +1,4 @@
-"""Run desktop tests with a loopback website for WebKit."""
+"""Run desktop tests with a loopback website for Ichor's native Bloodletter renderer."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from subprocess import run
 from sys import argv
@@ -21,7 +21,7 @@ class Website(BaseHTTPRequestHandler):
         if self.path == "/first":
             self.wfile.write(b'<title>First</title><a href="/second">Next</a>')
         else:
-            self.wfile.write(b'<script>document.title = "Second"</script><a href="/broken">Broken</a>')
+            self.wfile.write(b'<title>Second</title><a href="/broken">Broken</a>')
 
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Website) as server:
