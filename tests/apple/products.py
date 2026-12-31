@@ -264,6 +264,9 @@ def check_product(app, args):
     mac = info["CFBundleIdentifier"] == MAC
     if mac:
         executables, details = check_macos(app, info)
+        if args.site and not args.published:
+            image = args.site / f"Ichor-{info['CFBundleShortVersionString']}-macos-arm64.dmg"
+            require(image.is_file(), f"Missing disk image for the Mac app version: {image}")
     else:
         executables, details = check_ios(app, info, args)
     # Reject additional Mach-O images, even ones absent from the main load commands.

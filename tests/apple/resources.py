@@ -100,17 +100,32 @@ class References(HTMLParser):
             if key in attributes:
                 self.targets.add(attributes[key])
         if tag == "a" and "download" in attributes:
-            self.downloads.add(attributes.get("href"))
+            self.downloads.add((attributes.get("href"), attributes["download"]))
 
 
-def checksum(folder):
-    match = re.fullmatch(r"([a-f0-9]{64}) [ *]Ichor\.dmg\n?", (folder / "Ichor.dmg.sha256").read_text())
-    require(match, f"Bad download checksum entry in {folder}")
-    return match[1]
+def checksum(path):
+    match = re.fullmatch(r"([a-f0-9]{64})  (Ichor-[0-9]+\.[0-9]+\.[0-9]+-macos-arm64\.dmg)\n", path.read_text())
+    require(match, f"Bad Mac download name or checksum in {path}")
+    return match.groups()
 
 
 def check_site(staged=None, published=False):
-    html = (SITE / "index.html").read_text()
+    released = checksum(SITE / "download.sha256")
+    digest, name = released
+    if staged is not None:
+        checksums = list(staged.glob("*.dmg.sha256"))
+        require(len(checksums) == 1, f"Expected one disk image checksum in {staged}")
+        digest, name = checksum(checksums[0])
+        require(checksums[0].name == name + ".sha256", "Checksum filename does not match its disk image")
+        require(list(staged.glob("*.dmg")) == [staged / name], f"Expected only {name} in {staged}")
+        require(not published or (digest, name) == released, "Published download name or digest changed")
+    template = (SITE / "index.html").read_bytes()
+    require(b"@MAC_DMG@" in template, "Missing Mac download placeholder")
+    rendered = template.replace(b"@MAC_DMG@", name.encode())
+    if staged is not None:
+        index = staged / "index.html"
+        require(not index.is_symlink() and index.read_bytes() == rendered, f"Wrong download or page in {index}")
+    html = rendered.decode()
     script = (SITE / "pass.js").read_text()
     links = References()
     links.feed(html)
@@ -121,9 +136,9 @@ def check_site(staged=None, published=False):
         parsed = urlsplit(target)
         if not parsed.scheme and not parsed.netloc and parsed.path:
             local.add(unquote(parsed.path))
-    require(links.downloads == {"Ichor.dmg"}, "The Mac download link is missing")
+    require(links.downloads == {(name, name)}, f"Expected the Mac download link to save {name}")
     files = [ART / "Pass.jpg", ART / "Pass.mp4", FONTS / "GrenzeGotisch.ttf", FONTS / "OFL.txt"]
-    expected = {path.name for path in files} | {"icon.png", "Ichor.dmg", "pass.js"}
+    expected = {path.name for path in files} | {"icon.png", name, "pass.js"}
     require(local == expected - {"OFL.txt"}, f"Unexpected or missing website references: {local ^ (expected - {'OFL.txt'})}")
     distribution = Path("tools/build-site.sh").read_text()
     for source in [*files, IMAGE, Path(".build/Ichor.app")]:
@@ -131,16 +146,14 @@ def check_site(staged=None, published=False):
     config = json.loads(Path("vercel.json").read_text())
     require(config["outputDirectory"] == ".build/site" and config["buildCommand"] == "tools/build-site.sh --web" and
             config["ignoreCommand"] == "tools/build-site.sh --unchanged", "Website build settings disagree")
-    released = checksum(SITE)
     print("PASS canonical fonts, licenses, artwork, icon and local website references")
     if staged is None:
         print("INFO website source only. Supply --site DIR to check a built disk image and staged assets.")
         return
-    for path in [*files, SITE / "pass.js", SITE / "index.html"]:
+    for path in [*files, SITE / "pass.js"]:
         check_copy(path, staged / path.name)
     require(png_size(staged / "icon.png") == (256, 256), "Website icon should be 256 x 256")
-    digest = checksum(staged)
-    image = staged / "Ichor.dmg"
+    image = staged / name
     observed = hashlib.sha256()
     with image.open("rb") as source:
         for chunk in iter(lambda: source.read(1 << 20), b""):
@@ -148,5 +161,4 @@ def check_site(staged=None, published=False):
         source.seek(-512, os.SEEK_END)
         require(source.read(4) == b"koly", f"Missing UDIF disk image trailer in {image}")
     require(observed.hexdigest() == digest, f"{image} differs from its checksum")
-    require(not published or digest == released, f"{image} differs from the published checksum")
-    print(f"PASS {staged} staged assets and disk image SHA-256 {digest}")
+    print(f"PASS {staged} staged assets and {name} SHA-256 {digest}")

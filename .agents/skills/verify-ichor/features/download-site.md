@@ -18,18 +18,19 @@ tools/check-products.sh --site .build/site .build/Ichor.app
 ```
 
 Inspect `.build/site/index.html`, `pass.js`, `Pass.mp4`, `Pass.jpg`,
-`GrenzeGotisch.ttf`, `OFL.txt`, `icon.png`, `Ichor.dmg` and
-`Ichor.dmg.sha256`. The audit checks the staged resources against the
-sources and validates the disk image trailer and digest. For an existing
-staging directory, `tools/check-products.sh --assets-only --site .build/site`
+`GrenzeGotisch.ttf`, `OFL.txt`, `icon.png`, `Ichor-x.y.z-macos-arm64.dmg`
+and the corresponding `.dmg.sha256` file. The local version comes from
+the signed app's `CFBundleShortVersionString`. The audit checks the link,
+suggested filename, staged resources, disk image trailer and digest. For
+an existing staging directory, `tools/check-products.sh --assets-only --site .build/site`
 performs the site checks without application bundles.
 
 ## Published artifact
 
-`tools/build-site.sh --web` downloads the existing published disk image
-over HTTPS and verifies the committed checksum. It requires network
-access. Keep it out of offline verification. If that image is already
-staged, verify its identity locally with
+`tools/build-site.sh --web` downloads the published disk image named in
+`site/download.sha256` over HTTPS and verifies the committed digest.
+Keep this network step out of offline verification. If that image is
+already staged, verify its identity locally with
 `tools/check-products.sh --assets-only --site .build/site --published`.
 A fresh local build will normally have a different digest.
 

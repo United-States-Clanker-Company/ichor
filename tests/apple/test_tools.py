@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import call, patch
 
 import products
+import resources
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ios"))
 import run
@@ -51,6 +52,21 @@ class ProductTests(unittest.TestCase):
         (pair[0] / "Ichor").unlink()
         self.builds("Release-iphoneos", 11, 12)
         self.assertEqual(list(products.defaults())[1:3], pair)
+
+
+class DownloadTests(unittest.TestCase):
+    def test_checksum_identifies_one_versioned_apple_silicon_image(self):
+        with tempfile.TemporaryDirectory() as temp:
+            checksum = Path(temp) / "download.sha256"
+            digest = "ab" * 32
+            name = "Ichor-10.2.31-macos-arm64.dmg"
+            checksum.write_text(f"{digest}  {name}\n")
+            self.assertEqual(resources.checksum(checksum), (digest, name))
+            for invalid in ("Ichor.dmg", "Ichor-v1.2.3-macos-arm64.dmg", "Ichor-1.2-macos-arm64.dmg",
+                            "Ichor-1.2.3-macos-x86_64.dmg", "../" + name, f"{name}\n{digest}  {name}"):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    checksum.write_text(f"{digest}  {invalid}\n")
+                    resources.checksum(checksum)
 
 
 class RuntimeTests(unittest.TestCase):
