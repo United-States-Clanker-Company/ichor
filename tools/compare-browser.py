@@ -1,7 +1,8 @@
 """Measure whole-browser speed, memory and energy against a baseline revision. Run from the repo root.
 
-python3 tools/compare-browser.py BASELINE [--trials N] [--only NAME] > report.jsonl
-Trials alternate builds. Memory and energy cover Ichor and every WebKit helper in its process group."""
+python3 tools/compare-browser.py BASELINE [--baseline-app OLD.app] [--trials N] [--only NAME] > report.jsonl
+Trials alternate builds. Memory and energy include Ichor and the renderer
+processes in its coalition. Older baselines may also have WebKit processes."""
 import argparse
 import ctypes
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from statistics import median
@@ -21,7 +23,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = Path("apps/desktop/macOS")
+MAIN = Path("apps/macos")
 ARTICLES = "".join(f"<article><h3>Story {n}</h3><p>This is a paragraph on an interactive test page about the city and its people.</p></article>" for n in range(800))
 CLICK = "<button onclick=\"document.querySelector('output').textContent=1\">Next</button><output>0</output>"
 STYLE = "<style>main{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}article{padding:12px;background:#efe}</style>"
@@ -50,28 +52,43 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def build(folder, revision):
+def build(folder, revision, package):
     folder.mkdir()
     bundle = folder / "Trial.app"
-    shutil.copytree(ROOT / ".build/Ichor.app", bundle, symlinks=True)
+    shutil.copytree(package, bundle, symlinks=True)
     plist = bundle / "Contents/Info.plist"
     info = plistlib.loads(plist.read_bytes())
     info["CFBundleIdentifier"] = "org.ichor.trial." + folder.name
     info.pop("CFBundleURLTypes", None)
     plist.write_bytes(plistlib.dumps(info))
     sources = []
+    compiler = ["tools/swift-mac.sh"]
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
     if revision:
         names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", revision, str(MAIN)], text=True).split("\n")
+        if not any(names):
+            # Revisions before the shared package compiled the whole application as one module.
+            legacy = "apps/desktop/macOS"
+            names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", revision, legacy], text=True).splitlines()
+            compiler = ["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", os.uname().machine + "-apple-macosx14.0"]
+        else:
+            subprocess.run(["git", "archive", "-o", folder / "shared.tar", revision, "apple"], check=True)
+            subprocess.run(["tar", "-xf", folder / "shared.tar", "-C", folder], check=True)
+            env["ICHOR_SWIFT_PACKAGE"] = str(folder / "apple")
         files = {n: subprocess.check_output(["git", "show", f"{revision}:{n}"], text=True) for n in names if n.endswith(".swift")}
-        hook, extra = "Trial.start(browser)", "extension Trial { static func runExtra(_ phase: String, _ browser: Browser) async throws { throw Message(phase) } }"
+
     else:
         files = {str(p): p.read_text() for p in MAIN.rglob("*.swift")}
-        hook, extra = "Trial.start(delegate.browser)", Path("tools/BrowserTrialExtra.swift").read_text()
+    if not files:
+        raise RuntimeError(f"No browser sources at {revision!r}")
+    extra = Path("tools/BrowserTrialExtra.swift").read_text()
     for index, (name, code) in enumerate(files.items()):
         if name.endswith("/Ichor.swift"):
             if code.count("app.run()") == 1:
+                hook = "Trial.start(delegate.browser)"
                 code = code.replace("app.run()", f"AppDelegate.onDidFinishLaunching = {{ delegate in {hook} }}\n        app.run()")
             elif code.count(".onOpenURL {") == 1:
+                hook = "Trial.start(browser)"
                 code = code.replace(".onOpenURL {", f".task {{ {hook} }}\n                .onOpenURL {{")
             else:
                 raise RuntimeError("Cannot attach the trial to Ichor's window")
@@ -82,8 +99,8 @@ def build(folder, revision):
         path.write_text(code)
         sources.append(path)
     (folder / "Extra.swift").write_text(extra)
-    subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", os.uname().machine + "-apple-macosx14.0", "-O", "-wmo", "-num-threads", "4",
-                    *sources, folder / "Extra.swift", "tests/ui/Focus.swift", "tools/BrowserTrial.swift", "-o", bundle / "Contents/MacOS/Ichor"], check=True)
+    subprocess.run([*compiler, "-O", "-wmo", "-num-threads", "4",
+                    *sources, folder / "Extra.swift", "tests/ui/Focus.swift", "tools/BrowserTrial.swift", "-o", bundle / "Contents/MacOS/Ichor"], check=True, env=env)
     subprocess.run(["codesign", "-f", "-s", "-", bundle], check=True, capture_output=True)
 
 
@@ -144,7 +161,8 @@ def trial(server, folder, phases, home=None):
     output.write_text("")
     (folder / "ack").unlink(missing_ok=True)
     subprocess.run(["open", "-n", "-g", "--stdout", output, "--stderr", folder / "stderr", "--env", f"ICHOR_TRIAL={folder}", "--env", f"ICHOR_ORIGIN=http://127.0.0.1:{server.server_port}",
-                    "--env", f"ICHOR_PHASES={','.join(phases)}", "--env", f"ICHOR_HOME={home}", folder / "Trial.app", "--args", "-ApplePersistenceIgnoreState", "YES"], check=True)
+                    "--env", f"ICHOR_PHASES={','.join(phases)}", "--env", f"ICHOR_HOME={home}", folder / "Trial.app", "--args", "-ApplePersistenceIgnoreState", "YES"], check=True,
+                   env={k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")})
     values, seen, pid, last = {}, 0, None, None
     deadline = time.monotonic() + 160
     while True:
@@ -195,30 +213,34 @@ def library(home, count):
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("baseline")
+    options.add_argument("--baseline-app", type=Path,
+                         help="Use this revision's built helpers and resources for the baseline. By default both hosts use the current bundle.")
     options.add_argument("--trials", type=int, default=5)
     options.add_argument("--only", default="")
     options = options.parse_args()
-    # Name, phases, whether the baseline can run them.
+    # Both versions run the same driver and workload.
     suites = {
-        "navigate": (["navigate", "scroll"], True),
-        "tabs10": (["sample:start", "tabs:1", "sample:one", "tabs:9", "switch:40", "sample:ten", "wait:5", "sample:ten_idle", "close", "sample:closed"], True),
-        "rest10": (["keep", "tabs:12", "rest", "archived:10"], False),
-        "chrome": (["tabs:3", "palette:12", "chrome:12"], False),
-        "hundred": (["tabs:100", "sample:hundred", "wait:5", "sample:hundred_idle"], True),
-        "settled": (["tabs:100", "wait:75", "sample:settled", "wait:5", "sample:settled_idle"], True),
-        "thousand": (["sample:thousand", "chrome:12", "palette:12"], False),
-        "empty": (["sample:empty"], False),
+        "navigate": ["navigate", "scroll", "idle"],
+        "tabs10": ["sample:start", "tabs:1", "sample:one", "tabs:9", "switch:40", "sample:ten", "wait:5", "sample:ten_idle", "close", "sample:closed"],
+        "rest10": ["keep", "tabs:12", "rest", "archived:10"],
+        "chrome": ["tabs:3", "palette:12", "chrome:12"],
+        "hundred": ["tabs:100", "sample:hundred", "wait:5", "sample:hundred_idle"],
+        "settled": ["tabs:100", "wait:75", "sample:settled", "wait:5", "sample:settled_idle"],
+        "thousand": ["sample:thousand", "chrome:12", "palette:12"],
+        "empty": ["sample:empty"],
     }
     results = {}
     with TemporaryDirectory(prefix="ichor-bench-") as work, ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         work = Path(work).resolve()
         Thread(target=server.serve_forever, daemon=True).start()
-        builders = [Thread(target=build, args=(work / name, revision)) for name, revision in (("baseline", options.baseline), ("current", None))]
-        for thread in builders:
-            thread.start()
-        for thread in builders:
-            thread.join()
-        print(json.dumps({"baseline": options.baseline, "load": os.getloadavg(), "cpus": os.cpu_count()}), flush=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            current = ROOT / ".build/Ichor.app"
+            builders = [pool.submit(build, work / "baseline", options.baseline, options.baseline_app or current),
+                        pool.submit(build, work / "current", None, current)]
+            for builder in builders:
+                builder.result()
+        print(json.dumps({"baseline": options.baseline, "separate_bundles": options.baseline_app is not None,
+                          "load": os.getloadavg(), "cpus": os.cpu_count()}), flush=True)
         homes = {}
         for count in (0, 1000):
             home = work / f"home-{count}"
@@ -226,12 +248,10 @@ def main():
             library(home, count)
             homes[count] = home
         for number in range(options.trials):
-            for suite, (phases, both) in suites.items():
+            for suite, phases in suites.items():
                 if options.only and suite not in options.only.split(",") or suite in ("hundred", "settled") and number > 2:
                     continue
                 for name in ("baseline", "current") if number % 2 == 0 else ("current", "baseline"):
-                    if name == "baseline" and not both:
-                        continue
                     saved = {"thousand": 1000, "empty": 0}.get(suite)
                     home = None
                     if saved is not None:

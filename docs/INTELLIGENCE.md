@@ -1,10 +1,20 @@
 # Research and automation
 
-Ichor can answer questions across pages, compare them, extract tables, summarize changes and run short plans. The user decides which passages leave the Mac and approves each step with consequences. This document covers the [Swift sources](../apps/desktop/macOS/Intelligence), the [request composer](../apps/ichor/context.blood) and the [provider plugins](../plugins). [ARCHITECTURE.md](ARCHITECTURE.md) covers the process boundaries around them.
+Ichor can answer questions across pages, compare them, extract tables, summarize changes and run short plans. The user decides which passages leave the Mac and approves each step with consequences. This document covers the [Swift sources](../apps/macos/Intelligence), the [request composer](../packages/ichor/context.blood) and the [provider plugins](../plugins). [ARCHITECTURE.md](ARCHITECTURE.md) covers the process boundaries around them.
+
+Research and automation belong to the Mac application. The mobile targets include neither the provider helper nor its credential store. Their local search and Reader features use the shared browser and document modules.
+
+## Ask About Pages
+
+Open **Intelligence → Ask About Pages** (⇧⌘K). The page list includes open tabs and saved versions. Selecting a page reads it locally. **Choose passages** lets you remove individual passages or clear the selection before picking just the ones you need. Use the checkboxes beside any sources that need additional permission.
+
+Choose Ask, Compare, Report or Extract, enter a question, and select Claude or ChatGPT with the provider button. Extract also takes comma-separated field names. **Review Request** prepares the request locally. Scroll or use Previous and Next to inspect the sources. **Exact JSON** shows the entire provider body. **Edit** returns to the selection. Only the separate **Send** button starts delivery.
+
+The result shows the provider, model, token counts, answer and citation checks. Select a checked citation to open the original passage. A citation to a saved edition opens that edition offline.
 
 ## What leaves the Mac
 
-[`ContextDraft`](../apps/desktop/macOS/Intelligence/Context.swift) copies only ticked passages out of a `PageDocument`. The rest of the page never enters a request. Each source also carries its title, capture time and address. The address loses its query, fragment, user name and path parameters. A local file is sent as “Local file”.
+[`ContextDraft`](../apps/macos/Intelligence/Context.swift) copies only ticked passages out of a `PageDocument`. The rest of the page never enters a request. Each source also carries its title, capture time and address. The address loses its query, fragment, user name and path parameters. A local file is identified as “Local file”. Ichor also strips sensitive address data from generated titles. Check the selected text itself for private information before sending.
 
 | Situation | What the user must do |
 |---|---|
@@ -32,7 +42,7 @@ The default models are `claude-haiku-5-5` and `gpt-6.1-terra`. OpenAI [shut down
 
 ### Keys
 
-The environment comes first, then a generic password in the Keychain. Items ask for access on this device only while it is unlocked and never sync. macOS enforces that class only for apps signed with a team identity. An ad hoc build falls back to the login keychain, which may ask for access again after a rebuild. The helper and `curl` receive the key in their environment, never as an argument.
+Use **Settings → Providers** or set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the application's environment. After adding a key, return to Edit and review again. The environment comes first, then a generic password in the Keychain. Items ask for access on this device only while it is unlocked and never sync. macOS enforces that class only for apps signed with a team identity. An ad hoc build falls back to the login keychain, which may ask for access again after a rebuild. The helper and `curl` receive the key in their environment, never as an argument.
 
 ## Pages are evidence
 
@@ -42,7 +52,7 @@ A reply is text. It cannot choose a provider, add a source, grant a permission o
 
 ## Citations
 
-[`CitedReply`](../apps/desktop/macOS/Intelligence/Reply.swift) checks each statement against the passages that were sent.
+[`CitedReply`](../apps/macos/Intelligence/Reply.swift) checks each statement against the passages that were sent.
 
 | Mark | Meaning |
 |---|---|
@@ -56,35 +66,39 @@ An unmarked statement can still misread its source. The check covers wording, no
 
 ## Tables and changes
 
-[Page tables](../apps/desktop/macOS/Intelligence/Extraction.swift) are read locally with row and column spans filled in. Rows from a provider must match the requested fields and cite a sent passage, or they are left out with a reason. Values missing from the cited passage are marked. Exports carry the source, passage and result of that check. CSV cells that a spreadsheet could run as a formula get a leading apostrophe.
+Choose **Tables** and **Show Tables** to inspect selected tables or copy CSV without sending a request. [Page tables](../apps/macos/Intelligence/Extraction.swift) are read locally with row and column spans filled in. Rows from a provider must match the requested fields and cite a sent passage, or they are left out with a reason. Values missing from the cited passage are marked. Exports carry the source, passage and result of that check. CSV cells that a spreadsheet could run as a formula get a leading apostrophe.
 
-[Version comparison](../apps/desktop/macOS/Intelligence/Changes.swift) is local and needs no provider. An optional summary sends only the passages that differ. Moved text is listed but not sent.
+Choose **Changes**, select the earlier page first and then the later one, and click **Compare Versions**. [Version comparison](../apps/macos/Intelligence/Changes.swift) is local and needs no provider. An optional summary sends only the passages that differ. Moved text is listed but not sent.
 
 ## Automation
 
-A [plan](../apps/desktop/macOS/Intelligence/Plan.swift) names its sites and up to 40 steps. A step can open an address, wait, scroll, read, extract a table, click, type, choose an option or submit. Unknown steps and fields are refused. A provider can propose steps but not sites. A proposal only fills in the review screen.
+Open **Intelligence → Show Automation** (⇧⌘A). Enter allowed sites separated by commas, name the plan and choose a step type. Enter the full address for Open or the visible control label for form actions. **Add** inserts another step after the current one. Use Previous and Next to edit a step, then choose **Review plan**. Check the sites, steps and selected tab before choosing **Approve and run**. Ichor uses the selected live page or opens a new tab when there is no live page. Closing the drawer stops a run.
 
-The [runner](../apps/desktop/macOS/Intelligence/Automation.swift) accepts an approved plan and has no way to add a step.
+**Ask for a plan** lets a provider suggest steps. Review the exact request with the same controls as Ask About Pages. It includes your goal and allowed sites. Receiving a proposal leaves you in the plan review, where you can edit or decline to run it.
+
+A [plan](../apps/macos/Intelligence/Plan.swift) names its sites and up to 40 steps. A step can open an address, wait, scroll, read, extract a table, click, type, choose an option or submit. Unknown steps and fields are refused. A provider can propose steps but not sites. A proposal only fills in the review screen.
+
+The [runner](../apps/macos/Intelligence/Automation.swift) accepts an approved plan and has no way to add a step.
 
 - Typing, submitting, moving to another site and pressing a button ask again when they run. Following a link within a site, choosing an option and opening a page section do not, unless the label suggests a lasting effect.
-- The question shows the control, page, destination and values. If the page changes any of them before the answer, the run stops.
-- Controls are matched by the text a person can see. A hidden, covered or ambiguous control stops the run.
+- The question shows the control, page, destination and a summary of form values. For a submission, it shows the method and destination chosen by the specific button. An unsupported or out-of-scope destination stops the run before approval. The summary lists up to 40 visible fields with up to 500 characters per value and counts hidden or unlisted fields. Ichor rechecks the destination, method, button and form values after approval.
+- Controls are matched by extracted labels. A hidden or ambiguous control stops the run. Identical links to the same destination can share a label.
 - Password, payment card and one-time-code fields are never filled, and forms that contain them are never submitted. Ichor recognizes them by type, `autocomplete` and label. An unusual label in an unlisted language can escape that.
-- Redirects, scripts and new windows that lead outside the plan's sites are cancelled before they load, and the run ends.
+- Navigation and redirects outside the allowed sites stop the run. Supported links that target a new window open in the same tab.
 - Cancelling ends a wait or a question at once. Otherwise the current step finishes and the next does not start.
 
-Lookup, clicks and typing run in an isolated script world. The page can see their effects, such as typed text, and its own scripts decide what a click does. Controls inside frames are not found. The record keeps the time, step, target and outcome of each step, but not typed text or address queries.
+The drawer uses the native controls extracted by Bloodletter. Pages that require JavaScript or controls inside frames are unsupported. The drawer shows step outcomes and the results of Read and Table. The record keeps the time, step, target and outcome of each step, but not typed text or address queries.
 
 ## Verification
 
 ```sh
 tests/intelligence/run.sh
-tests/intelligence/run.sh pictures   # also saves each view
+tests/intelligence/run.sh pictures   # also saves the Automation states
 python3 tests/integration/test_plugins.py .
+python3 tests/ui/test_app.py -k research
+python3 tests/ui/test_app.py -k automation
 ```
 
-The suite builds the helper with loopback addresses in place of the provider endpoints, uses synthetic keys and drives a real `WKWebView` against two local sites. It takes about 30 seconds.
+Build the Mac app with `tools/build-desktop.sh` before running the desktop tests. The intelligence suite tests the request pipeline and drives BloodletterWeb against local websites. The UI tests use a signed trial app with temporary data. They exercise provider choice, consent, request review, checked citations, offline sources, version comparison, tables, plan editing and per-step approvals. For delivery tests the harness replaces both provider endpoints with loopback addresses in a temporary copy of the helper and uses synthetic keys.
 
-On an Apple silicon Mac with other work running, composing 330 KB from 8 pages took a median of 5 ms, including starting the helper. Checking 200 cited statements took 63 ms. Each is the median of 15 runs.
-
-No paid request was made. Answer quality, provider latency, cost and how often a real model follows the citation format were not measured.
+These checks make no paid requests. They do not measure answer quality, provider latency, cost or how often a real model follows the citation format.

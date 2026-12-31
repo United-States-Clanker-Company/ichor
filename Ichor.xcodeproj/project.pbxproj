@@ -1,0 +1,1144 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		01A5FEC8BF372F612FAA2870 /* IchorUI in Frameworks */ = {isa = PBXBuildFile; productRef = FDEC5E796CB03C42B3878E62 /* IchorUI */; };
+		0D13713FB859B552CA88172F /* Ichor Share.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 7CD5367FC104A1EB68007355 /* Ichor Share.appex */; settings = {
+			ATTRIBUTES = (
+				RemoveHeadersOnCopy,
+			);
+		}; };
+		19688630A25A97B84395D057 /* IchorMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 7D819F14F1FF24F191DFECC9 /* IchorMetal */; };
+		1A516C5862D3C97FFEBD8486 /* WebKitWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 8F43082312F94B34D76F3C11 /* WebKitWeb */; };
+		1C8CFBF59830F79458FCAD2A /* IchorCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1CDFD278548E1E176BD3F08 /* IchorCore */; };
+		3AD1DD8E9801A155D09BFCE7 /* BloodletterWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 9A5CFEE04EEB912DB86A81A5 /* BloodletterWeb */; };
+		3E23F4093F3E0F6621022AA8 /* IchorReader in Frameworks */ = {isa = PBXBuildFile; productRef = 948F4BC8DBC3503D957176AE /* IchorReader */; };
+		5C36F5876689E19425A7BC75 /* IchorMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 5C2141FC3E710F880D4E760C /* IchorMetal */; };
+		61A95A159152D5A31AA1088E /* IchorUI in Frameworks */ = {isa = PBXBuildFile; productRef = 4E8E5213B311ACA743C5992C /* IchorUI */; };
+		6F491C5771681223B44E6410 /* IchorReader in Frameworks */ = {isa = PBXBuildFile; productRef = 977733AB1D344EC2C89E2C30 /* IchorReader */; };
+		6FACD8340BDA42E9C35051CB /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B6197E85750E70AC925C53 /* ShareViewController.swift */; };
+		7FC078BF23BD8193D18DF4AE /* Ichor Experimental Share.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DE094792F374B7273B292632 /* Ichor Experimental Share.appex */; settings = {
+			ATTRIBUTES = (
+				RemoveHeadersOnCopy,
+			);
+		}; };
+		86AEEC441B8CE80E9F9B591A /* IchorReader in Frameworks */ = {isa = PBXBuildFile; productRef = DFAB9E8E6C16B8122042FD4A /* IchorReader */; };
+		89C6A1469EE66A28295E8857 /* IchorMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 8CA81E56D3BB42F582B14490 /* IchorMetal */; };
+		9D9D904E1147613219CC4C4A /* IchorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 37A08FF72B5DD10FC0324776 /* IchorCore */; };
+		A07E10ED4F83415B6FF965B1 /* Ichor.icon in Resources */ = {isa = PBXBuildFile; fileRef = 50C685002990518E39542628 /* Ichor.icon */; };
+		AEC93A01D9D266F29C553EE9 /* Ichor.icon in Resources */ = {isa = PBXBuildFile; fileRef = 50C685002990518E39542628 /* Ichor.icon */; };
+		C6A2B6FB8A09DD56BAEABBEB /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03229F9E15A88F052641A98 /* Renderer.swift */; };
+		D4D9A018B5388BD78DB7C8A3 /* BloodletterWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 2DAAE90319FBCC4EB24AB9D8 /* BloodletterWeb */; };
+		DB81156401F40EF1F59C74E3 /* IchorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 32199B9C3088AAA679F52976 /* IchorCore */; };
+		E1C4098BD58690B55BF87398 /* IchorUI in Frameworks */ = {isa = PBXBuildFile; productRef = 6423681E19819B95FCDF0278 /* IchorUI */; };
+		ED017A5DA6B2FA3DDF4B41FE /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B6197E85750E70AC925C53 /* ShareViewController.swift */; };
+		EFAE7082BBDAECC9A7830BAD /* Ichor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F359D29A0E8D46D1050E640F /* Ichor.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		15FE3F6D1A502CF60EC896A1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 862FC6F4548E8BE6F2588467;
+			remoteInfo = "Ichor iOS Share";
+		};
+		39A8DD4BD2AE18A667C604C0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0BD83F71A52A6535714F3D53;
+			remoteInfo = "Ichor iOS";
+		};
+		6C5D9B7D049FD0898AD3C4A6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E5F6CBDF00061A5C51B4B736;
+			remoteInfo = "Ichor iOS Experimental";
+		};
+		8280D71B56DEA3DB34194D56 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BC7D3D2088C75A33C5056791;
+			remoteInfo = "Ichor iOS Experimental Share";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		9FE8BDE9E61F80321E0FC3E3 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0D13713FB859B552CA88172F /* Ichor Share.appex in Embed App Extensions */,
+			);
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ADBC59963FC8C60081D94EA5 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7FC078BF23BD8193D18DF4AE /* Ichor Experimental Share.appex in Embed App Extensions */,
+			);
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		02FB03C13FC7D0C79C84570B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = apps/ios/Share/Info.plist; sourceTree = SOURCE_ROOT; };
+		05EC10427C1EEFA7C5655E13 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = apps/ios/Config/Info.plist; sourceTree = SOURCE_ROOT; };
+		3B1A2885E35986F937DCC311 /* Ichor Experimental.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Ichor Experimental.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		3D4E4FC052928687F4C4D818 /* IchorIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = IchorIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		50C685002990518E39542628 /* Ichor.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = assets/icons/Ichor.icon; sourceTree = SOURCE_ROOT; };
+		7CD5367FC104A1EB68007355 /* Ichor Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Ichor Share.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A03229F9E15A88F052641A98 /* Renderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = apps/macos/Renderer.swift; sourceTree = SOURCE_ROOT; };
+		A1BFE912E697A73F705002D6 /* Sharing.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = apps/ios/Config/Sharing.entitlements; sourceTree = SOURCE_ROOT; };
+		A315DCA864D743B1BA11B1E5 /* IchorExperimentalTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = IchorExperimentalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BAC258FF2B3D0DC25A937F8A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = apps/macos/Info.plist; sourceTree = SOURCE_ROOT; };
+		BDA985D1B1CC7132A0E41058 /* Ichor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ichor.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C4E5CAD560AE34B3DF0FB366 /* Ichor.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = apps/macos/Ichor.entitlements; sourceTree = SOURCE_ROOT; };
+		DE094792F374B7273B292632 /* Ichor Experimental Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Ichor Experimental Share.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		E3B6197E85750E70AC925C53 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = apps/ios/Share/ShareViewController.swift; sourceTree = SOURCE_ROOT; };
+		E43714CCBAE270DD163CE5ED /* Ichor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ichor.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F359D29A0E8D46D1050E640F /* Ichor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = apps/macos/Ichor.swift; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		0D568D7B9548929E727723B0 /* Browser */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/macos/Browser; sourceTree = SOURCE_ROOT; };
+		116D8DE395ACCC98A5EFD09B /* Intelligence */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/macos/Intelligence; sourceTree = SOURCE_ROOT; };
+		72E35C05A26F3D8F5E81F42F /* UI */ = {isa = PBXFileSystemSynchronizedRootGroup; path = tests/ios/UI; sourceTree = SOURCE_ROOT; };
+		912FBE5B5EC29FAEB49BCBBF /* Standard */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/ios/Standard; sourceTree = SOURCE_ROOT; };
+		B00FDB6378D966624B687BEF /* Experimental */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/ios/Experimental; sourceTree = SOURCE_ROOT; };
+		B6145D4001285745B4CF86E0 /* Views */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/macos/Views; sourceTree = SOURCE_ROOT; };
+		B72478CE25735BC00D14BA0C /* Metal */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/macos/Metal; sourceTree = SOURCE_ROOT; };
+		B9AE32955222710690AC109E /* Browser */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/ios/Browser; sourceTree = SOURCE_ROOT; };
+		BA5C29EA750E20F74C6220A4 /* Views */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/ios/Views; sourceTree = SOURCE_ROOT; };
+		E7FA869014FDE64AA69AE05E /* Exchange */ = {isa = PBXFileSystemSynchronizedRootGroup; path = apps/ios/Exchange; sourceTree = SOURCE_ROOT; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1BBD5666EEE4BD3B66F33461 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9D9D904E1147613219CC4C4A /* IchorCore in Frameworks */,
+				89C6A1469EE66A28295E8857 /* IchorMetal in Frameworks */,
+				86AEEC441B8CE80E9F9B591A /* IchorReader in Frameworks */,
+				E1C4098BD58690B55BF87398 /* IchorUI in Frameworks */,
+				3AD1DD8E9801A155D09BFCE7 /* BloodletterWeb in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		323D76E5AACA432FB2C3B642 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		46FE3E7C69E53B517B325370 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		58ADE7DC9093E43D49ECD831 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1C8CFBF59830F79458FCAD2A /* IchorCore in Frameworks */,
+				19688630A25A97B84395D057 /* IchorMetal in Frameworks */,
+				6F491C5771681223B44E6410 /* IchorReader in Frameworks */,
+				61A95A159152D5A31AA1088E /* IchorUI in Frameworks */,
+				1A516C5862D3C97FFEBD8486 /* WebKitWeb in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		643EE5DB10152D90710B1383 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AB5D25A57687E4A9DEC00AEB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DB81156401F40EF1F59C74E3 /* IchorCore in Frameworks */,
+				5C36F5876689E19425A7BC75 /* IchorMetal in Frameworks */,
+				3E23F4093F3E0F6621022AA8 /* IchorReader in Frameworks */,
+				01A5FEC8BF372F612FAA2870 /* IchorUI in Frameworks */,
+				D4D9A018B5388BD78DB7C8A3 /* BloodletterWeb in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DA3165CC1B930DD966EB0B8E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1C46DCB34D4611B14D3F0CD1 /* Mac */ = {
+			isa = PBXGroup;
+			children = (
+				F359D29A0E8D46D1050E640F /* Ichor.swift */,
+				A03229F9E15A88F052641A98 /* Renderer.swift */,
+				0D568D7B9548929E727723B0 /* Browser */,
+				116D8DE395ACCC98A5EFD09B /* Intelligence */,
+				B72478CE25735BC00D14BA0C /* Metal */,
+				B6145D4001285745B4CF86E0 /* Views */,
+				BAC258FF2B3D0DC25A937F8A /* Info.plist */,
+				C4E5CAD560AE34B3DF0FB366 /* Ichor.entitlements */,
+			);
+			name = Mac;
+			sourceTree = "<group>";
+		};
+		B28B7AF69320201D1CF206EB /* Ichor */ = {
+			isa = PBXGroup;
+			children = (
+				1C46DCB34D4611B14D3F0CD1 /* Mac */,
+				DEF4466A527D37C95F46FE8D /* iOS */,
+				72E35C05A26F3D8F5E81F42F /* UI */,
+				D83A561CD747EDCF660E3076 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D83A561CD747EDCF660E3076 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BDA985D1B1CC7132A0E41058 /* Ichor.app */,
+				7CD5367FC104A1EB68007355 /* Ichor Share.appex */,
+				E43714CCBAE270DD163CE5ED /* Ichor.app */,
+				3D4E4FC052928687F4C4D818 /* IchorIOSTests.xctest */,
+				DE094792F374B7273B292632 /* Ichor Experimental Share.appex */,
+				3B1A2885E35986F937DCC311 /* Ichor Experimental.app */,
+				A315DCA864D743B1BA11B1E5 /* IchorExperimentalTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		DEF4466A527D37C95F46FE8D /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				B9AE32955222710690AC109E /* Browser */,
+				BA5C29EA750E20F74C6220A4 /* Views */,
+				912FBE5B5EC29FAEB49BCBBF /* Standard */,
+				B00FDB6378D966624B687BEF /* Experimental */,
+				E7FA869014FDE64AA69AE05E /* Exchange */,
+				E3B6197E85750E70AC925C53 /* ShareViewController.swift */,
+				02FB03C13FC7D0C79C84570B /* Info.plist */,
+				05EC10427C1EEFA7C5655E13 /* Info.plist */,
+				A1BFE912E697A73F705002D6 /* Sharing.entitlements */,
+				50C685002990518E39542628 /* Ichor.icon */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0BD83F71A52A6535714F3D53 /* Ichor iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 43B8AD9A33EC8A8A01DF445E /* Build configuration list for PBXNativeTarget "Ichor iOS" */;
+			buildPhases = (
+				EFF807C3670F6E29B9F9FDE2 /* Build Bloodletter and copy resources */,
+				C26A2D75D9FEC0887521447B /* Sources */,
+				58ADE7DC9093E43D49ECD831 /* Frameworks */,
+				AA39FEAE25CC728387425884 /* Resources */,
+				9FE8BDE9E61F80321E0FC3E3 /* Embed App Extensions */,
+			);
+			buildRules = ();
+			dependencies = (
+				3AE289E73B33093EB0A5FCE5 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B9AE32955222710690AC109E /* Browser */,
+				BA5C29EA750E20F74C6220A4 /* Views */,
+				E7FA869014FDE64AA69AE05E /* Exchange */,
+				912FBE5B5EC29FAEB49BCBBF /* Standard */,
+			);
+			name = "Ichor iOS";
+			packageProductDependencies = (
+				A1CDFD278548E1E176BD3F08 /* IchorCore */,
+				7D819F14F1FF24F191DFECC9 /* IchorMetal */,
+				977733AB1D344EC2C89E2C30 /* IchorReader */,
+				4E8E5213B311ACA743C5992C /* IchorUI */,
+				8F43082312F94B34D76F3C11 /* WebKitWeb */,
+			);
+			productName = Ichor;
+			productReference = E43714CCBAE270DD163CE5ED /* Ichor.app */;
+			productType = "com.apple.product-type.application";
+		};
+		2CF7067B393336E039B1BE55 /* Ichor iOS Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D272C341C659B6DAC381EE21 /* Build configuration list for PBXNativeTarget "Ichor iOS Tests" */;
+			buildPhases = (
+				5BAFD110027AFD0CAC2E4AD4 /* Sources */,
+				643EE5DB10152D90710B1383 /* Frameworks */,
+				6F005C88FA42151022295527 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				23196E48B98C4B9A9107DD8C /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				72E35C05A26F3D8F5E81F42F /* UI */,
+			);
+			name = "Ichor iOS Tests";
+			packageProductDependencies = ();
+			productName = IchorIOSTests;
+			productReference = 3D4E4FC052928687F4C4D818 /* IchorIOSTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		46B18460CB3B5C74A27B7429 /* Ichor iOS Experimental Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 499EB9D277FEB9E534087560 /* Build configuration list for PBXNativeTarget "Ichor iOS Experimental Tests" */;
+			buildPhases = (
+				AD60D3DB6BE6BB90911F0DAF /* Sources */,
+				DA3165CC1B930DD966EB0B8E /* Frameworks */,
+				7AED8E5C752F3AD609A61C44 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				B9F11189A48BF69A0474280F /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				72E35C05A26F3D8F5E81F42F /* UI */,
+			);
+			name = "Ichor iOS Experimental Tests";
+			packageProductDependencies = ();
+			productName = IchorExperimentalTests;
+			productReference = A315DCA864D743B1BA11B1E5 /* IchorExperimentalTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		862FC6F4548E8BE6F2588467 /* Ichor iOS Share */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B80D2E3D5998BE2D1263E5EE /* Build configuration list for PBXNativeTarget "Ichor iOS Share" */;
+			buildPhases = (
+				A26663B5305B39F696E304A9 /* Sources */,
+				46FE3E7C69E53B517B325370 /* Frameworks */,
+				C0B7D980E95521D697DD44DD /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				E7FA869014FDE64AA69AE05E /* Exchange */,
+			);
+			name = "Ichor iOS Share";
+			packageProductDependencies = ();
+			productName = "Ichor Share";
+			productReference = 7CD5367FC104A1EB68007355 /* Ichor Share.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		A7B0742FDE8B24A3AD92F33F /* Ichor Mac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2B6A538224953E39C140D3F8 /* Build configuration list for PBXNativeTarget "Ichor Mac" */;
+			buildPhases = (
+				E3672D83E81C05CF20136965 /* Build confined helpers and resources */,
+				CEEDA413811895D08B56D759 /* Sources */,
+				AB5D25A57687E4A9DEC00AEB /* Frameworks */,
+				D7EAEDA52825608861752464 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				0D568D7B9548929E727723B0 /* Browser */,
+				116D8DE395ACCC98A5EFD09B /* Intelligence */,
+				B72478CE25735BC00D14BA0C /* Metal */,
+				B6145D4001285745B4CF86E0 /* Views */,
+			);
+			name = "Ichor Mac";
+			packageProductDependencies = (
+				32199B9C3088AAA679F52976 /* IchorCore */,
+				5C2141FC3E710F880D4E760C /* IchorMetal */,
+				948F4BC8DBC3503D957176AE /* IchorReader */,
+				FDEC5E796CB03C42B3878E62 /* IchorUI */,
+				2DAAE90319FBCC4EB24AB9D8 /* BloodletterWeb */,
+			);
+			productName = Ichor;
+			productReference = BDA985D1B1CC7132A0E41058 /* Ichor.app */;
+			productType = "com.apple.product-type.application";
+		};
+		BC7D3D2088C75A33C5056791 /* Ichor iOS Experimental Share */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C564386F705343CEAC041415 /* Build configuration list for PBXNativeTarget "Ichor iOS Experimental Share" */;
+			buildPhases = (
+				C8BD66AAFC636D4F5163058C /* Sources */,
+				323D76E5AACA432FB2C3B642 /* Frameworks */,
+				3671D4DF4F1F2EC4F67EF5C8 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				E7FA869014FDE64AA69AE05E /* Exchange */,
+			);
+			name = "Ichor iOS Experimental Share";
+			packageProductDependencies = ();
+			productName = "Ichor Experimental Share";
+			productReference = DE094792F374B7273B292632 /* Ichor Experimental Share.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E5F6CBDF00061A5C51B4B736 /* Ichor iOS Experimental */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4E25E47DCC1F1B38B43138AA /* Build configuration list for PBXNativeTarget "Ichor iOS Experimental" */;
+			buildPhases = (
+				9CF4F0B6CEE77A49C6D54354 /* Build Bloodletter and copy resources */,
+				2A9205E7A1065C41D3C5F138 /* Sources */,
+				1BBD5666EEE4BD3B66F33461 /* Frameworks */,
+				2597CB57687F2C683346B708 /* Resources */,
+				ADBC59963FC8C60081D94EA5 /* Embed App Extensions */,
+			);
+			buildRules = ();
+			dependencies = (
+				0909347F1161F4494600D94A /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B9AE32955222710690AC109E /* Browser */,
+				BA5C29EA750E20F74C6220A4 /* Views */,
+				E7FA869014FDE64AA69AE05E /* Exchange */,
+				B00FDB6378D966624B687BEF /* Experimental */,
+			);
+			name = "Ichor iOS Experimental";
+			packageProductDependencies = (
+				37A08FF72B5DD10FC0324776 /* IchorCore */,
+				8CA81E56D3BB42F582B14490 /* IchorMetal */,
+				DFAB9E8E6C16B8122042FD4A /* IchorReader */,
+				6423681E19819B95FCDF0278 /* IchorUI */,
+				9A5CFEE04EEB912DB86A81A5 /* BloodletterWeb */,
+			);
+			productName = "Ichor Experimental";
+			productReference = 3B1A2885E35986F937DCC311 /* Ichor Experimental.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 2730;
+				LastUpgradeCheck = 2730;
+				TargetAttributes = {
+					A7B0742FDE8B24A3AD92F33F = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					862FC6F4548E8BE6F2588467 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					0BD83F71A52A6535714F3D53 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					2CF7067B393336E039B1BE55 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = 0BD83F71A52A6535714F3D53;
+					};
+					BC7D3D2088C75A33C5056791 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					E5F6CBDF00061A5C51B4B736 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					46B18460CB3B5C74A27B7429 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = E5F6CBDF00061A5C51B4B736;
+					};
+				};
+			};
+			buildConfigurationList = B6FE1EB0EC2D416CB346B6B8 /* Build configuration list for PBXProject "Ichor" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B28B7AF69320201D1CF206EB /* Ichor */;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = D83A561CD747EDCF660E3076 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A7B0742FDE8B24A3AD92F33F /* Ichor Mac */,
+				862FC6F4548E8BE6F2588467 /* Ichor iOS Share */,
+				0BD83F71A52A6535714F3D53 /* Ichor iOS */,
+				2CF7067B393336E039B1BE55 /* Ichor iOS Tests */,
+				BC7D3D2088C75A33C5056791 /* Ichor iOS Experimental Share */,
+				E5F6CBDF00061A5C51B4B736 /* Ichor iOS Experimental */,
+				46B18460CB3B5C74A27B7429 /* Ichor iOS Experimental Tests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		2597CB57687F2C683346B708 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AEC93A01D9D266F29C553EE9 /* Ichor.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3671D4DF4F1F2EC4F67EF5C8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6F005C88FA42151022295527 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7AED8E5C752F3AD609A61C44 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA39FEAE25CC728387425884 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A07E10ED4F83415B6FF965B1 /* Ichor.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C0B7D980E95521D697DD44DD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D7EAEDA52825608861752464 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		9CF4F0B6CEE77A49C6D54354 /* Build Bloodletter and copy resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			alwaysOutOfDate = 1;
+			inputPaths = ();
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Pass-preview.jpg",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Fonts",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Examples",
+			);
+			name = "Build Bloodletter and copy resources";
+			shellPath = /bin/sh;
+			shellScript = "set -eu\ncd \"$SRCROOT\"\ntools/build-bloodletter.sh \"$PLATFORM_NAME\"\ntools/apple-resources.sh \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E3672D83E81C05CF20136965 /* Build confined helpers and resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			alwaysOutOfDate = 1;
+			inputPaths = ();
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/Bloodletter",
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/BloodletterReader",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Ichor.icns",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Pass-preview.jpg",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Fonts",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Examples",
+			);
+			name = "Build confined helpers and resources";
+			shellPath = /bin/sh;
+			shellScript = "cd \"$SRCROOT\"\ntools/mac-helpers.sh \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\"\n";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EFF807C3670F6E29B9F9FDE2 /* Build Bloodletter and copy resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			alwaysOutOfDate = 1;
+			inputPaths = ();
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Pass-preview.jpg",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Fonts",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Examples",
+			);
+			name = "Build Bloodletter and copy resources";
+			shellPath = /bin/sh;
+			shellScript = "set -eu\ncd \"$SRCROOT\"\ntools/build-bloodletter.sh \"$PLATFORM_NAME\"\ntools/apple-resources.sh \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2A9205E7A1065C41D3C5F138 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5BAFD110027AFD0CAC2E4AD4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A26663B5305B39F696E304A9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ED017A5DA6B2FA3DDF4B41FE /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AD60D3DB6BE6BB90911F0DAF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C26A2D75D9FEC0887521447B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C8BD66AAFC636D4F5163058C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6FACD8340BDA42E9C35051CB /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CEEDA413811895D08B56D759 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EFAE7082BBDAECC9A7830BAD /* Ichor.swift in Sources */,
+				C6A2B6FB8A09DD56BAEABBEB /* Renderer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0909347F1161F4494600D94A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BC7D3D2088C75A33C5056791 /* Ichor iOS Experimental Share */;
+			targetProxy = 8280D71B56DEA3DB34194D56 /* PBXContainerItemProxy */;
+		};
+		23196E48B98C4B9A9107DD8C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0BD83F71A52A6535714F3D53 /* Ichor iOS */;
+			targetProxy = 39A8DD4BD2AE18A667C604C0 /* PBXContainerItemProxy */;
+		};
+		3AE289E73B33093EB0A5FCE5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 862FC6F4548E8BE6F2588467 /* Ichor iOS Share */;
+			targetProxy = 15FE3F6D1A502CF60EC896A1 /* PBXContainerItemProxy */;
+		};
+		B9F11189A48BF69A0474280F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E5F6CBDF00061A5C51B4B736 /* Ichor iOS Experimental */;
+			targetProxy = 6C5D9B7D049FD0898AD3C4A6 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		073035D5F410016E3E90D417 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = Ichor;
+				ICHOR_APP_ID = org.ichor.ios;
+				INFOPLIST_FILE = apps/ios/Share/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID).share";
+				PRODUCT_MODULE_NAME = IchorIOSShare;
+				PRODUCT_NAME = "Ichor Share";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		24E01A0A6DD668DEF76A685B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Ichor;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = "Ichor Experimental";
+				ICHOR_APP_ID = org.ichor.ios.experimental;
+				INFOPLIST_FILE = apps/ios/Config/Info.plist;
+				INFOPLIST_PREPROCESS = YES;
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "ICHOR_WEBKIT=0";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/.build/bloodletter/$(PLATFORM_NAME)",
+				);
+				OTHER_LDFLAGS = "$(inherited) -lBloodletter";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID)";
+				PRODUCT_MODULE_NAME = IchorExperimental;
+				PRODUCT_NAME = "Ichor Experimental";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		264236176D3AE20AE88C8F9B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = apps/macos/Ichor.entitlements;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = apps/macos/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ichor.browser;
+				PRODUCT_NAME = Ichor;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		3BAF50205E6C8D9740CFB5AB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = apps/macos/Ichor.entitlements;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = apps/macos/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ichor.browser;
+				PRODUCT_NAME = Ichor;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		4129A6F32F7B8A72353F360D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = Ichor;
+				ICHOR_APP_ID = org.ichor.ios;
+				INFOPLIST_FILE = apps/ios/Share/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID).share";
+				PRODUCT_MODULE_NAME = IchorIOSShare;
+				PRODUCT_NAME = "Ichor Share";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		43642F60C7325AEB8C5890FD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_LANGUAGE = en;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				MARKETING_VERSION = 0.3.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		4C524B57716892ECD3599004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_LANGUAGE = en;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_TESTABILITY = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				MARKETING_VERSION = 0.3.0;
+				ONLY_ACTIVE_ARCH = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		52C31D28D11911F0D94EF10F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ichor.ios.experimental.tests;
+				PRODUCT_NAME = IchorExperimentalTests;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) EXPERIMENTAL";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "Ichor iOS Experimental";
+			};
+			name = Release;
+		};
+		52F78818FA2D101AB453B867 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ichor.ios.experimental.tests;
+				PRODUCT_NAME = IchorExperimentalTests;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) EXPERIMENTAL";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "Ichor iOS Experimental";
+			};
+			name = Debug;
+		};
+		79B91EBBD6BAC10982BA4D08 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = "Ichor Experimental";
+				ICHOR_APP_ID = org.ichor.ios.experimental;
+				INFOPLIST_FILE = apps/ios/Share/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID).share";
+				PRODUCT_MODULE_NAME = IchorExperimentalShare;
+				PRODUCT_NAME = "Ichor Experimental Share";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7DF6C8D9E507753C94870948 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = "Ichor Experimental";
+				ICHOR_APP_ID = org.ichor.ios.experimental;
+				INFOPLIST_FILE = apps/ios/Share/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID).share";
+				PRODUCT_MODULE_NAME = IchorExperimentalShare;
+				PRODUCT_NAME = "Ichor Experimental Share";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		AAD937328B9A8E59AA584D9A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Ichor;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = "Ichor Experimental";
+				ICHOR_APP_ID = org.ichor.ios.experimental;
+				INFOPLIST_FILE = apps/ios/Config/Info.plist;
+				INFOPLIST_PREPROCESS = YES;
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "ICHOR_WEBKIT=0";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/.build/bloodletter/$(PLATFORM_NAME)",
+				);
+				OTHER_LDFLAGS = "$(inherited) -lBloodletter";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID)";
+				PRODUCT_MODULE_NAME = IchorExperimental;
+				PRODUCT_NAME = "Ichor Experimental";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		BE8E2D3A0415394F7CA789A3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Ichor;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = Ichor;
+				ICHOR_APP_ID = org.ichor.ios;
+				INFOPLIST_FILE = apps/ios/Config/Info.plist;
+				INFOPLIST_PREPROCESS = YES;
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "ICHOR_WEBKIT=1";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Let a website use the camera for video calls or photos when you allow it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Let a website use the microphone for calls or recordings when you allow it.";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/.build/bloodletter/$(PLATFORM_NAME)",
+				);
+				OTHER_LDFLAGS = "$(inherited) -lBloodletter";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID)";
+				PRODUCT_MODULE_NAME = IchorIOS;
+				PRODUCT_NAME = Ichor;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		CE24E8C6F8EF0155B5EE3481 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Ichor;
+				CODE_SIGN_ENTITLEMENTS = apps/ios/Config/Sharing.entitlements;
+				DISPLAY_NAME = Ichor;
+				ICHOR_APP_ID = org.ichor.ios;
+				INFOPLIST_FILE = apps/ios/Config/Info.plist;
+				INFOPLIST_PREPROCESS = YES;
+				INFOPLIST_PREPROCESSOR_DEFINITIONS = "ICHOR_WEBKIT=1";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Let a website use the camera for video calls or photos when you allow it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Let a website use the microphone for calls or recordings when you allow it.";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/.build/bloodletter/$(PLATFORM_NAME)",
+				);
+				OTHER_LDFLAGS = "$(inherited) -lBloodletter";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ICHOR_APP_ID)";
+				PRODUCT_MODULE_NAME = IchorIOS;
+				PRODUCT_NAME = Ichor;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D6107AE1FB4321CAC583F32E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ichor.ios.tests;
+				PRODUCT_NAME = IchorIOSTests;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "Ichor iOS";
+			};
+			name = Release;
+		};
+		FB8A86EAEFA681B81CCCE314 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.ichor.ios.tests;
+				PRODUCT_NAME = IchorIOSTests;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				COPY_PHASE_STRIP = NO;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "Ichor iOS";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2B6A538224953E39C140D3F8 /* Build configuration list for PBXNativeTarget "Ichor Mac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3BAF50205E6C8D9740CFB5AB /* Debug */,
+				264236176D3AE20AE88C8F9B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		43B8AD9A33EC8A8A01DF445E /* Build configuration list for PBXNativeTarget "Ichor iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CE24E8C6F8EF0155B5EE3481 /* Debug */,
+				BE8E2D3A0415394F7CA789A3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		499EB9D277FEB9E534087560 /* Build configuration list for PBXNativeTarget "Ichor iOS Experimental Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				52F78818FA2D101AB453B867 /* Debug */,
+				52C31D28D11911F0D94EF10F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4E25E47DCC1F1B38B43138AA /* Build configuration list for PBXNativeTarget "Ichor iOS Experimental" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AAD937328B9A8E59AA584D9A /* Debug */,
+				24E01A0A6DD668DEF76A685B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B6FE1EB0EC2D416CB346B6B8 /* Build configuration list for PBXProject "Ichor" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				43642F60C7325AEB8C5890FD /* Debug */,
+				4C524B57716892ECD3599004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B80D2E3D5998BE2D1263E5EE /* Build configuration list for PBXNativeTarget "Ichor iOS Share" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				073035D5F410016E3E90D417 /* Debug */,
+				4129A6F32F7B8A72353F360D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C564386F705343CEAC041415 /* Build configuration list for PBXNativeTarget "Ichor iOS Experimental Share" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				79B91EBBD6BAC10982BA4D08 /* Debug */,
+				7DF6C8D9E507753C94870948 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D272C341C659B6DAC381EE21 /* Build configuration list for PBXNativeTarget "Ichor iOS Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FB8A86EAEFA681B81CCCE314 /* Debug */,
+				D6107AE1FB4321CAC583F32E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = apple;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		2DAAE90319FBCC4EB24AB9D8 /* BloodletterWeb */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = BloodletterWeb; };
+		32199B9C3088AAA679F52976 /* IchorCore */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorCore; };
+		37A08FF72B5DD10FC0324776 /* IchorCore */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorCore; };
+		4E8E5213B311ACA743C5992C /* IchorUI */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorUI; };
+		5C2141FC3E710F880D4E760C /* IchorMetal */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorMetal; };
+		6423681E19819B95FCDF0278 /* IchorUI */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorUI; };
+		7D819F14F1FF24F191DFECC9 /* IchorMetal */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorMetal; };
+		8CA81E56D3BB42F582B14490 /* IchorMetal */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorMetal; };
+		8F43082312F94B34D76F3C11 /* WebKitWeb */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = WebKitWeb; };
+		948F4BC8DBC3503D957176AE /* IchorReader */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorReader; };
+		977733AB1D344EC2C89E2C30 /* IchorReader */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorReader; };
+		9A5CFEE04EEB912DB86A81A5 /* BloodletterWeb */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = BloodletterWeb; };
+		A1CDFD278548E1E176BD3F08 /* IchorCore */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorCore; };
+		DFAB9E8E6C16B8122042FD4A /* IchorReader */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorReader; };
+		FDEC5E796CB03C42B3878E62 /* IchorUI */ = {isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "apple" */; productName = IchorUI; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+}

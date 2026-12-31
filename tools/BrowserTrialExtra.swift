@@ -1,3 +1,10 @@
+#if canImport(IchorCore)
+import BloodletterWeb
+import IchorCore
+import IchorMetal
+import IchorReader
+import IchorUI
+#endif
 import AppKit
 import Foundation
 

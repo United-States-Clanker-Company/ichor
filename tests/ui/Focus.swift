@@ -17,9 +17,11 @@ enum Focus {
 
     @MainActor static func move(to next: NSWindow) {
         guard next !== window else { return }
-        window?.resignKey()
-        window = next
+        // Let AppKit route queued events before isKeyWindow reports success.
+        // Calling becomeKey directly only restores the responder and posts
+        // the notification. Keys can still go missing after another window closes.
         next.orderFrontRegardless()
-        next.becomeKey()
+        next.makeKey()
+        window = next
     }
 }

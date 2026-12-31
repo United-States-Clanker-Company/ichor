@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Helper for the verify-ichor skill: doctor, startpage, and targeted UI proofs."""
+"""Check the shared Apple package, isolated Mac windows and disposable iOS simulators."""
 import argparse
+import ast
 import json
 import os
-import signal
+import select
 import subprocess
 import sys
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 
 ROOT = Path(__file__).resolve().parents[3]
 APP_BUNDLE = ROOT / ".build/Ichor.app"
+EVIDENCE = ROOT / ".build/verify-ichor"
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tests/ui"))
 from app import App, build  # noqa: E402
 from site_ import serve  # noqa: E402
@@ -19,6 +22,10 @@ from site_ import serve  # noqa: E402
 STARTPAGE_RUNNER = r"""
 import AppKit
 import Foundation
+import IchorCore
+import IchorMetal
+import IchorUI
+import Metal
 import QuartzCore
 
 @MainActor enum VerifyStartPageRunner {
@@ -42,6 +49,7 @@ import QuartzCore
         let startPanes = ctrl?.visibleStartPaneCount ?? browser.workspace.visible.filter { $0.url == nil && $0.reader == nil }.count
         let ready = (Etching.hasVideoFrame || Etching.stillReady != nil) ? startPanes : 0
         let visible = (Etching.hasVideoFrame && Etching.isPlaying) ? startPanes : 0
+        let time = Etching.currentTimeSeconds
         return [
             "hasPlayer": Etching.hasPlayer,
             "isPlaying": Etching.isPlaying,
@@ -53,7 +61,7 @@ import QuartzCore
             "framesSubmitted": MetalContext.shared.stats.framesSubmitted,
             "muted": Etching.isMuted,
             "preventsSleep": Etching.preventsDisplaySleep,
-            "time": Etching.currentTimeSeconds,
+            "time": time.isFinite ? time : -1,
             "windowNumber": window.windowNumber,
         ]
     }
@@ -122,15 +130,23 @@ import QuartzCore
 """
 
 
+def environment():
+    return {k: v for k, v in os.environ.items()
+            if not k.endswith("_API_KEY") and k not in {"ICHOR_HOME", "ICHOR_APP_BUNDLE", "ICHOR_ORIGIN"}}
+
+
 def check_bundle():
     if not APP_BUNDLE.exists():
         raise SystemExit(f"FAIL: missing {APP_BUNDLE}; run tools/build-desktop.sh first")
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(APP_BUNDLE)], check=True)
     resources = APP_BUNDLE / "Contents/Resources"
-    for rel in ("Pass.jpg", "Pass.mp4", "Fonts/GrenzeGotisch.ttf"):
+    for rel in ("Pass.jpg", "Pass.mp4", "Mark.png", "Fonts/GrenzeGotisch.ttf"):
         path = resources / rel
         if not path.is_file() or path.stat().st_size == 0:
             raise SystemExit(f"FAIL: missing or empty resource {path}")
+    helper = APP_BUNDLE / "Contents/MacOS/BloodletterReader"
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        raise SystemExit(f"FAIL: missing executable {helper}")
 
 
 def cmd_doctor(_args):
@@ -179,19 +195,20 @@ def cmd_startpage(args):
             bundle = build(scratch, extra=(runner,), hook="VerifyStartPageRunner.start { delegate.active }")
             home = scratch / "home"
             home.mkdir()
-            env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {
-                "ICHOR_HOME": str(home),
-                "VERIFY_ORIGIN": site.origin,
-            }
-            proc = subprocess.Popen(
-                [bundle / "Contents/MacOS/Ichor", "-ApplePersistenceIgnoreState", "YES"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, env=env, bufsize=1,
-            )
+            env = environment() | {"ICHOR_HOME": str(home), "VERIFY_ORIGIN": site.origin}
+            # Keep diagnostics even if the child fails before the first frame.
+            with (out / "stderr.log").open("w") as log:
+                proc = subprocess.Popen(
+                    [bundle / "Contents/MacOS/Ichor", "-ApplePersistenceIgnoreState", "YES"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                    text=True, env=env, bufsize=1,
+                )
             pid = proc.pid
             results = {}
             try:
                 for _ in range(5):
+                    if not select.select([proc.stdout], [], [], 20)[0]:
+                        raise RuntimeError(f"Trial.app stopped responding. See {out / 'stderr.log'}")
                     line = proc.stdout.readline()
                     if not line:
                         raise RuntimeError("Trial.app exited before reporting all phases")
@@ -199,18 +216,17 @@ def cmd_startpage(args):
                     phase = msg["phase"]
                     state = msg["state"]
                     results[phase] = state
-                    if phase in ("start_initial", "start_after_1600ms", "split_two_startpages"):
-                        capture_window(state["windowNumber"], out / f"{phase}.png")
+                    capture_window(state["windowNumber"], out / f"{phase}.png")
                     proc.stdin.write("ok\n")
                     proc.stdin.flush()
-                proc.wait(10)
+                if proc.wait(10):
+                    raise RuntimeError(f"Trial.app failed. See {out / 'stderr.log'}")
             finally:
                 if proc.poll() is None:
-                    proc.send_signal(signal.SIGKILL)
+                    proc.kill()
                     proc.wait(5)
-            stderr = proc.stderr.read().strip()
-            if stderr:
-                (out / "stderr.log").write_text(stderr + "\n")
+                proc.stdin.close()
+                proc.stdout.close()
 
             s0 = results["start_initial"]
             s1 = results["start_after_1600ms"]
@@ -222,6 +238,7 @@ def cmd_startpage(args):
             assert s0["layerCount"] == 1 and s0["readyCount"] == 1 and s0["visibleCount"] == 1, f"layer not visible: {s0}"
             assert s0["muted"] is True and s0["preventsSleep"] is False, f"bad audio/sleep policy: {s0}"
             assert s1["time"] != s0["time"] and s1["time"] > 0, f"playback time stalled: {s0['time']} -> {s1['time']}"
+            assert s1["metalLayerCount"] > 0 and s1["framesSubmitted"] > s0["framesSubmitted"], "no new Metal frames"
             assert sp["layerCount"] == 2 and sp["readyCount"] == 2 and sp["visibleCount"] == 2, f"split pane failed: {sp}"
             assert nav["isPlaying"] is False and nav["layerCount"] == 0, f"did not pause on navigate: {nav}"
             assert res["isPlaying"] is True and res["readyCount"] == 1 and res["visibleCount"] == 1, f"did not resume: {res}"
@@ -234,31 +251,74 @@ def cmd_startpage(args):
                 "pid": pid,
                 "phases": results,
                 "screenshots": {
-                    "start_initial.png": len(b0),
-                    "start_after_1600ms.png": len(b1),
-                    "split_two_startpages.png": (out / "split_two_startpages.png").stat().st_size,
+                    **{f"{name}.png": (out / f"{name}.png").stat().st_size for name in results},
                     "frames_differ": b0 != b1,
                 },
             }
             (out / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     finally:
         site.shutdown()
+        site.server_close()
     print(f"startpage: ok (pid {pid} exited; evidence in {out})")
 
 
 def cmd_ui(args):
+    suite = ROOT / "tests/ui/test_app.py"
+    cases = [node.name for node in ast.parse(suite.read_text()).body
+             if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
+    if not any(args.k in case for case in cases):
+        raise SystemExit(f"No Mac UI test matches {args.k!r}")
     check_bundle()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    cmd = ["python3", "-B", str(ROOT / "tests/ui/test_app.py"), "--shots", str(out)]
+    cmd = [sys.executable, "-B", str(suite), "--shots", str(out)]
     if args.k:
         cmd.extend(["-k", args.k])
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, env=environment())
     print(f"ui: ok (evidence in {out})")
 
 
+def cmd_apple(args):
+    check_bundle()
+    if args.out:
+        out = args.out
+        out.mkdir(parents=True, exist_ok=False)
+    else:
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        out = Path(mkdtemp(prefix="apple-", dir=EVIDENCE))
+    log = out / "swift.log"
+    print(f"Running the Apple package tests. See {log}", flush=True)
+    with log.open("x") as output:
+        subprocess.run(["swift", "test", "--package-path", "apple", "-j", "3"], check=True,
+                       env=environment() | {"ICHOR_APP_BUNDLE": str(APP_BUNDLE)},
+                       stdout=output, stderr=subprocess.STDOUT)
+    print(f"apple: ok (test log in {log})")
+
+
+def cmd_ios(args):
+    # run.py owns the fixture, disposable simulators, result bundles and cleanup.
+    cmd = [sys.executable, "-B", "tests/ios/run.py", "--product", args.product]
+    for model in args.device:
+        cmd.extend(["--device", model])
+    for test in args.test:
+        cmd.extend(["--test", test])
+    for flag in ("matrix", "engines", "release"):
+        if getattr(args, flag):
+            cmd.append("--" + flag)
+    if args.out:
+        cmd.extend(["--output", str(args.out)])
+    subprocess.run(cmd, check=True, env=environment())
+
+
+def new_directory(value):
+    path = Path(value)
+    if path.exists() or path.is_symlink():
+        raise argparse.ArgumentTypeError(f"Choose a new output directory. {path} already exists.")
+    return path.resolve()
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor", help="Verify signed bundle and clean isolated Trial.app startup")
     sp = sub.add_parser("startpage", help="Prove Start Page animation, split pane, pause, and resume")
@@ -266,8 +326,25 @@ def main():
     ui = sub.add_parser("ui", help="Run targeted tests/ui/test_app.py cases with screenshots")
     ui.add_argument("-k", default="", help="Substring filter for test_app.py cases")
     ui.add_argument("--out", required=True, help="Evidence output directory")
+    apple = sub.add_parser("apple", help="Run shared Swift tests with the signed Mac bundle's helper")
+    apple.add_argument("--out", type=new_directory, help="New directory for swift.log")
+    ios = sub.add_parser("ios", allow_abbrev=False, help="Run iOS UI tests on disposable simulators")
+    ios.add_argument("--product", choices=("standard", "experimental", "both"), default="both")
+    size = ios.add_mutually_exclusive_group()
+    size.add_argument("--device", choices=("compact", "phone", "large", "tablet"), action="append",
+                      default=[], help="Simulator size, repeatable (default phone)")
+    size.add_argument("--matrix", action="store_true", help="All four simulator sizes")
+    ios.add_argument("--test", action="append", default=[], help="UI test method, repeatable (default all)")
+    ios.add_argument("--engines", action="store_true", help="Also check the Share inbox, transport parity and WebKit on the first simulator")
+    ios.add_argument("--release", action="store_true", help="Use optimized simulator builds")
+    ios.add_argument("--out", type=new_directory, help="New directory for logs, screenshots and XCTest results")
     args = parser.parse_args()
-    {"doctor": cmd_doctor, "startpage": cmd_startpage, "ui": cmd_ui}[args.cmd](args)
+    if Path.cwd() != ROOT:
+        parser.error("Run from the repository root.")
+    if not __debug__:
+        parser.error("Enable Python assertions for verification.")
+    {"doctor": cmd_doctor, "startpage": cmd_startpage, "ui": cmd_ui,
+     "apple": cmd_apple, "ios": cmd_ios}[args.cmd](args)
 
 
 if __name__ == "__main__":

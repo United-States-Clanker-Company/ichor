@@ -1,45 +1,38 @@
-# Feature: Download page & shared site assets
+# Mac download page and shared assets
 
-## What it is
-
-The static download page (`site/index.html`, `site/pass.js`) publishes
-Ichor for macOS with the shared moonlit pass animation (`Pass.mp4`), still
-engraving (`Pass.jpg`), Grenze Gotisch font, generated `icon.png`, and
-checksum-verified `Ichor.dmg`.
-
-## How a user reaches it
-
-Visit [ichor.rip](https://ichor.rip/) or assemble the exact static output
-locally into `.build/site/` and open `.build/site/index.html`.
-
-## How the harness drives it
+The static site uses the shared engraving, animation, Grenze Gotisch and
+a generated icon. Verify the local source references and asset ownership
+without building the browser or contacting a server.
 
 ```sh
-tools/build-site.sh --web
-cmp -s apps/desktop/macOS/Artwork/Etching/Pass.mp4 .build/site/Pass.mp4
-cmp -s apps/desktop/macOS/Artwork/Etching/Pass.jpg .build/site/Pass.jpg
+tools/check-products.sh --assets-only
 ```
 
-To verify Vercel skip detection watches shared assets:
+On Apple silicon, build a local Mac release and disk image and audit the
+actual bundle and staged download. This rebuilds `.build/Ichor.app` and
+replaces `.build/site`. Do it after any other checks using those outputs.
 
 ```sh
-VERCEL_GIT_PREVIOUS_SHA=HEAD~1 tools/build-site.sh --unchanged
+tools/build-site.sh
+tools/check-products.sh --site .build/site .build/Ichor.app
 ```
 
-## Observable end state
+Inspect `.build/site/index.html`, `pass.js`, `Pass.mp4`, `Pass.jpg`,
+`GrenzeGotisch.ttf`, `OFL.txt`, `icon.png`, `Ichor.dmg` and
+`Ichor.dmg.sha256`. The audit checks the staged resources against the
+sources and validates the disk image trailer and digest. For an existing
+staging directory, `tools/check-products.sh --assets-only --site .build/site`
+performs the site checks without application bundles.
 
-- `tools/build-site.sh --web` prints `Ichor.dmg: OK` and
-  `Built <repo>/.build/site`.
-- `.build/site/` contains `index.html`, `pass.js`, `Pass.mp4`, `Pass.jpg`,
-  `GrenzeGotisch.ttf`, `OFL.txt`, `icon.png`, `Ichor.dmg`, and
-  `Ichor.dmg.sha256`.
-- `cmp -s` exits `0` for both `Pass.mp4` and `Pass.jpg`, proving the
-  website and macOS app ship identical engraving media.
+## Published artifact
 
-## Gotchas
+`tools/build-site.sh --web` downloads the existing published disk image
+over HTTPS and verifies the committed checksum. It requires network
+access. Keep it out of offline verification. If that image is already
+staged, verify its identity locally with
+`tools/check-products.sh --assets-only --site .build/site --published`.
+A fresh local build will normally have a different digest.
 
-- `tools/build-site.sh --web` downloads the published `Ichor.dmg` from
-  Vercel Blob over HTTPS and verifies `site/Ichor.dmg.sha256`; it requires
-  outbound network access.
-- Running `tools/build-site.sh` without `--web` rebuilds `Ichor.app` and
-  creates a fresh `Ichor.dmg` on Apple silicon macOS.
+`VERCEL_GIT_PREVIOUS_SHA=HEAD~1 tools/build-site.sh --unchanged`
+compares two commits. Status zero means the site build can be skipped.
+It does not inspect uncommitted work.

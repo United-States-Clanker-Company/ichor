@@ -1,3 +1,10 @@
+#if canImport(IchorCore)
+import BloodletterWeb
+import IchorCore
+import IchorMetal
+import IchorReader
+import IchorUI
+#endif
 import AppKit
 import Foundation
 import Metal
@@ -20,7 +27,8 @@ import QuartzCore
         NSApp.windows.compactMap { $0.windowController as? BrowserWindowController }.first
     }
 
-    /// Milliseconds from an action until Metal has encoded and presented the resulting frame.
+    /// Time through the main loop's next before-waiting observer after a
+    /// forced draw. This includes drawable waits but excludes display latency.
     static func commit(_ action: () -> Void) async -> Double {
         let start = now()
         action()
@@ -33,7 +41,7 @@ import QuartzCore
         return now() - start
     }
 
-    /// Milliseconds until `done` holds on a presented Metal frame.
+    /// Milliseconds until the geometry after a draw satisfies `done`.
     static func until(_ what: String, _ action: () -> Void, _ done: () -> Bool) async throws -> Double {
         let begin = now()
         _ = await commit(action)
@@ -108,8 +116,13 @@ import QuartzCore
             }
         case "tabs":
             for index in 0..<count {
-                if browser.selected.url != nil { say("new_tab_ms", await commit { browser.newTab() }) }
+                // The two forced frames can contend for the same drawable pool.
+                // Report the complete open as well as the blank tab alone.
+                let needsTab = browser.selected.url != nil
+                let start = now()
+                if needsTab { say("new_tab_ms", await commit { browser.newTab() }) }
                 _ = try await open(browser, "/t/\(index)", title: "Tab \(index)")
+                if needsTab { say("new_tab_and_page_ms", now() - start) }
             }
         case "switch":
             for index in 0..<count {
@@ -145,6 +158,19 @@ import QuartzCore
             say("scroll_cpu_encode_us", cpuUs)
             say("scroll_gpu_us", gpuUs)
             say("scroll_atlas_uploads", MetalContext.shared.stats.totalAtlasUploads - atlasBefore)
+            // Lazy upload is expected when a new glyph first enters the viewport.
+            // Revisit exactly the same pixels without navigating or reflowing.
+            let warm = MetalContext.shared.stats.totalAtlasUploads
+            let end = page.scrollY
+            for step in [-24.0, 24.0] {
+                for _ in 0..<240 {
+                    page.scrollBy(step)
+                    host.renderNow()
+                    try await Task.sleep(for: .milliseconds(4))
+                }
+            }
+            guard page.scrollY == end else { throw Message("Scroll range changed during replay") }
+            say("warm_scroll_atlas_uploads", MetalContext.shared.stats.totalAtlasUploads - warm)
         case "close":
             while browser.tabs.count > 1 { browser.close(browser.tabs.last!) }
             browser.selected.visit(nil)

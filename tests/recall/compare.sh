@@ -8,7 +8,7 @@ corpus=${RECALL_CORPUS:-$root/.perf/recall-corpus}
 work=$root/.perf/recall-comparison
 mkdir -p "$work"
 xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macosx14.0 -O \
-    apps/desktop/macOS/Core/*.swift apps/desktop/macOS/Recall/*.swift \
+    apple/Sources/IchorCore/*.swift apple/Sources/IchorCore/Recall/*.swift \
     tests/recall/Checks.swift tests/recall/Corpus.swift tests/recall/DateTests.swift tests/recall/BehaviourTests.swift \
     tests/recall/ScaleTests.swift tests/recall/Comparison.swift -o "$work/comparison"
 if [ "${1:-}" = --scale ]; then exec "$work/comparison" --scale "$work"; fi

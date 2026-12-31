@@ -276,7 +276,8 @@ priv fn Decoder.block(mut s: Decoder, mut p: std.json.Pull, depth: u64) fails { 
             2 => block.level = read_count(mut p, 1, 6)?,
             3 => block.ordered = read_flag(mut p)?,
             4 => block.start = read_count(mut p, 0, 1000000)?,
-            5 => block.spans = s.spans(mut p)?,
+            // Children can precede their parent's spans in JSON. Offsets are local to each block.
+            5 => { s.units = 0; block.spans = s.spans(mut p)? }
             6 => code = s.text(mut p)?,
             7 => if read_text(mut p)?.len() > 128 { fail malformed("code language is too long") },
             8 => { s.units = 0; block.rows = s.table(mut p)? }

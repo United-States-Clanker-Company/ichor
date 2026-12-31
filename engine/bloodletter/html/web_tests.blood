@@ -22,3 +22,124 @@ test "web HTML extractor handles multibyte UTF-8 CJK tags without boundary traps
     let s = std.text.from_utf8_lossy(json)
     assert std.bytes.find(s, 0, s.len(), "\"page_title\":\"漢字\"") < s.len()
 }
+
+test "web controls do not duplicate labels as paragraphs or expose editable text" {
+    let html = "<title>Archive</title><h1>Archive</h1><form><label>Topic <input name=\"topic\"></label><label for=\"n\">Your notes</label><textarea id=\"n\">private draft</textarea><button>Look up</button><label><input type=\"checkbox\">Read <a href=\"/terms\">the terms</a></label></form>"
+    let json = extract_web_page("https://rivers.test/", html)?
+    let s = std.text.from_utf8_lossy(json)
+    let split = std.bytes.find(s, 0, s.len(), "\"forms\":")
+    assert split < s.len()
+    let documents = s[..split]
+    for word in ["Topic", "Look up", "private draft", "Your notes", "\"kind\":\"heading\""] {
+        assert std.bytes.find(documents, 0, documents.len(), word) == documents.len()
+    }
+    assert std.bytes.find(documents, 0, documents.len(), "https://rivers.test/terms") < documents.len()
+    for label in ["\"label\":\"Topic\"", "\"label\":\"Look up\"", "\"label\":\"Your notes\""] {
+        assert std.bytes.find(s, split, s.len(), label) < s.len()
+    }
+}
+
+test "live and article figures each resolve against their own picture references" {
+    let html = "<nav><img src=\"/brand.png\" width=\"300\" height=\"100\"></nav><article><img src=\"/map.png\" width=\"500\" height=\"300\"></article>"
+    let json = extract_web_page("https://rivers.test/", html)?
+    let s = std.text.from_utf8_lossy(json)
+    let split = std.bytes.find(s, 0, s.len(), "\"full_document\":")
+    assert split < s.len()
+    let article = s[..split]
+    assert std.bytes.find(article, 0, article.len(), "brand.png") == article.len()
+    assert std.bytes.find(article, 0, article.len(), "\"pictures\":[{\"src\":\"https://rivers.test/map.png\"") < article.len()
+    let brand = std.bytes.find(s, split, s.len(), "\"full_pictures\":[{\"src\":\"https://rivers.test/brand.png\"")
+    assert brand < s.len()
+    assert std.bytes.find(s, brand, s.len(), "\"src\":\"https://rivers.test/map.png\"") < s.len()
+}
+
+test "HTML figures keep unspecified dimensions for intrinsic sizing" {
+    let html = "<article><img src='/a'><img src='/b' width=90><img src='/c' height=120><img src='/d' width=100001></article>"
+    let s = std.text.from_utf8_lossy(extract_web_page("https://rivers.test/", html)?)
+    let split = std.bytes.find(s, 0, s.len(), "\"full_document\":")
+    assert split < s.len()
+    for part in [s[..split].clone(), s[split..].clone()] {
+        assert std.bytes.find(part, 0, part.len(), "\"width\":0,\"height\":0,\"alt\":\"\",\"id\":0") < part.len()
+        assert std.bytes.find(part, 0, part.len(), "\"width\":90,\"height\":0,\"alt\":\"\",\"id\":1") < part.len()
+        assert std.bytes.find(part, 0, part.len(), "\"width\":0,\"height\":120,\"alt\":\"\",\"id\":2") < part.len()
+        assert std.bytes.find(part, 0, part.len(), "\"width\":0,\"height\":0,\"alt\":\"\",\"id\":3") < part.len()
+    }
+}
+
+test "web references separate the path from query and fragment" {
+    let html = r#"<p><a href="parts">Parts</a><a href='#shelf'>Shelf</a><a href="?q=/a/../b">Query</a><a href="//photos.test/a/../b">Photo</a><a href="/a//b/./c/..">Top</a></p>"#
+    let s = std.text.from_utf8_lossy(extract_web_page("https://example.test?ref=/item#top", html)?)
+    for url in ["https://example.test/parts", "https://example.test?ref=/item#shelf",
+                "https://example.test?q=/a/../b", "https://photos.test/b", "https://example.test/a//b/"] {
+        assert s.contains("\"href\":\"$url\"")
+    }
+    assert !s.contains("ref=/parts")
+}
+
+test "web references use the first base without rewriting the source" {
+    let source = "https://example.test/図書/index?q=2"
+    let html = r#"<head><base target="_blank"><base href="../books/章/"><base href="/ignored/"></head>
+        <article><p><a href=".%2E/authors?x=../#next">Authors</a><a href="other:claim">Other</a></p>
+        <img src="./写真.png"><form action="%2e%2e/latest"><button formaction="reserve" formmethod="post">Reserve</button></form></article>"#
+    let s = std.text.from_utf8_lossy(extract_web_page(source, html)?)
+    let split = std.bytes.find(s, 0, s.len(), "\"full_document\":")
+    assert split < s.len()
+    for part in [s[..split].clone(), s[split..].clone()] {
+        assert part.contains("\"source\":\"$source\"")
+        assert part.contains("\"h\":\"https://example.test/books/authors?x=../#next\"")
+        assert part.contains("\"src\":\"https://example.test/books/章/写真.png\"")
+    }
+    assert s.contains("\"action\":\"https://example.test/books/latest\"")
+    assert s.contains("\"formaction\":\"https://example.test/books/章/reserve\"")
+    assert s.contains("\"formmethod\":\"POST\"")
+    assert !s.contains("/ignored/")
+    assert !s.contains("/other:claim")
+}
+
+test "unsupported form actions stay distinct from missing actions" {
+    let source = "https://example.test/here"
+    for action in ["", "data:,test", "urn:x", "file:///tmp/path", "http:///empty",
+                   "http://", "https://account@elsewhere.test", "https:x", "/\\elsewhere.test", "x&#10;:abc"] {
+        let html = "<base href=\"/books/\"><form action=\"$action\"><button>Post</button></form>"
+        let s = std.text.from_utf8_lossy(extract_web_page(source, html)?)
+        if action.is_empty() {
+            assert s.contains("\"action\":\"$source\"")
+        } else {
+            assert s.contains("\"action\":\"\"")
+        }
+    }
+    let long = std.text.join(["a" for _ in 0u64..4096], "")
+    let s = std.text.from_utf8_lossy(extract_web_page(source, "<form action=\"$long\"></form><form></form>")?)
+    assert s.contains("\"action\":\"\"")
+    assert s.contains("\"action\":\"$source\"")
+}
+
+test "control labels follow the first nonempty association in either direction" {
+    let html = r#"<label for="a"></label><label for="a">Alpha</label><label for="a">Beta</label>
+        <input id="a"><input id="b"><label for="b">Last</label><label>Wrap<input id="c"></label>
+        <label for="c">Ignored</label>"#
+    let s = std.text.from_utf8_lossy(extract_web_page("https://books.test/", html)?)
+    for label in ["Alpha", "Last", "Wrap"] { assert s.contains("\"label\":\"$label\"") }
+    for label in ["Beta", "Ignored"] { assert !s.contains("\"label\":\"$label\"") }
+}
+
+test "inline links and emphasis preserve word breaks across text nodes" {
+    let html = "<h2>Visit <em>the</em>   coast</h2><p><a href='/'>One</a>  <a href='/'>Two</a> more</p>"
+    let s = std.text.from_utf8_lossy(extract_web_page("https://example.test/", html)?)
+    assert s.contains("\"t\":\" coast\"")
+    assert s.contains("\"t\":\" \"")
+    assert s.contains("\"t\":\" more\"")
+    assert !s.contains("OneTwo")
+}
+
+test "HTML extraction bounds expanded URLs before rendering either document" {
+    let directory = std.text.join(["a" for _ in 0u64..3800], "")
+    let source = "https://books.test/$directory/"
+    for unit in ["<a href='chapter'>Index</a> ", "<img src='cover'>", "<h2><a href='next'>Part</a></h2>"] {
+        let html = std.text.join([unit.clone() for _ in 0u64..1200], "")
+        let exceeded = match try extract_web_page(source, html) {
+            .Ok(_) => false, .Err(e) => e.kind == .Limit
+        }
+        assert exceeded
+    }
+}

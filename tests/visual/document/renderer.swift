@@ -1,8 +1,11 @@
-// Exercises DocumentRenderer against the real helper. Build it with DocumentRenderer.swift and
-// PageDocument.swift and Confinement.swift. usage: renderer HELPER FONTS_DIR CORPUS_DIR STUCK_HELPER
 import AppKit
 import Foundation
+import IchorCore
+import IchorReader
 import PDFKit
+
+// Exercises DocumentRenderer against the real helper. Build it with DocumentRenderer.swift and
+// PageDocument.swift and Confinement.swift. usage: renderer HELPER FONTS_DIR CORPUS_DIR STUCK_HELPER
 
 func check(_ condition: Bool, _ what: String) {
     guard condition else { print("FAILED \(what)"); exit(1) }

@@ -1,5 +1,9 @@
 import AppKit
+import BloodletterWeb
 import Foundation
+import IchorCore
+import IchorReader
+import IchorUI
 
 /// Rules that need no window. Run with tests/unit/run.sh.
 @main struct BrowserTests {
@@ -154,8 +158,8 @@ import Foundation
     @MainActor static func names() {
         let cases = ["report.pdf": "report.pdf", "../../etc/passwd": "passwd", "..": "Download", ".bashrc": "bashrc", "a\u{202e}fdp.exe": "afdp.exe", "": "Download",
                      "bad\u{0}name\n.txt": "badname.txt", "C:\\Users\\x.doc": "x.doc", "  spaced .txt ": "spaced .txt"]
-        for (given, wanted) in cases { expect(Downloads.safeName(given) == wanted, "\(given.debugDescription) became \(Downloads.safeName(given))") }
-        let long = Downloads.safeName(String(repeating: "é", count: 400) + ".tar")
+        for (given, wanted) in cases { expect(DownloadName.safe(given) == wanted, "\(given.debugDescription) became \(DownloadName.safe(given))") }
+        let long = DownloadName.safe(String(repeating: "é", count: 400) + ".tar")
         expect(long.utf8.count < 255 && long.hasSuffix(".tar"), "long names keep their ending")
     }
 

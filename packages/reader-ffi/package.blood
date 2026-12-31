@@ -1,0 +1,7 @@
+Package {
+    name: "reader_ffi"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "reader_session" }]
+    ffi: Ffi { symbols: ["ichor_reader_*"] }
+}

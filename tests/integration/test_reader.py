@@ -25,7 +25,6 @@ import markup  # noqa: E402
 
 READER = pathlib.Path(sys.argv[1]).resolve()
 GOLDEN = VISUAL / "golden.json"
-CLIENT = ROOT / "apps/desktop/macOS/Reader/DocumentRenderer.swift"
 FUZZ_CASES = 300
 
 
@@ -145,6 +144,31 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(len(piece["c"]), piece["n"] + 1)
                 self.assertEqual(piece["c"], sorted(piece["c"]))
 
+    def test_parent_offsets_do_not_depend_on_json_key_order(self):
+        affected = {"deep-nesting": ["p3", "p6", "p9"], "lists-loose": ["p5"],
+                    "lists-nested": ["p2", "p4", "p9", "p13"]}
+        documents = corpus()
+
+        def parents_first(block):
+            children = block.get("blocks")
+            if children:
+                block["blocks"] = [parents_first(child) for child in children]
+            return dict(sorted(block.items(), key=lambda item: item[0] == "blocks"))
+
+        with client.Reader(READER) as reader:
+            def draw(document):
+                reader.document(document)
+                layout = reader.layout(width=704, scale=2)
+                return reader.geometry(0, layout["pixel_height"])
+
+            for name, parents in affected.items():
+                with self.subTest(name):
+                    original = documents[name]
+                    pieces = draw(original)
+                    self.assertEqual(pieces, draw(parents_first(original)))
+                    for parent in parents:
+                        self.assertEqual(next(piece["o"] for piece in pieces if piece["b"] == parent), 0)
+
 
 class Corpus(unittest.TestCase):
     def test_output_matches_the_recorded_checksums(self):
@@ -210,7 +234,7 @@ class Mac(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.work)
 
     def test_the_sandbox_refuses_files_sockets_and_processes(self):
-        source = (ROOT / "apps/desktop/macOS/Core/Confinement.swift").read_text()
+        source = (ROOT / "apple/Sources/IchorReader/Confinement.swift").read_text()
         profile = re.search(r'static let confinement = """\n(.*?)"""', source, re.S)[1]
         probe, secret = self.work / "probe", self.work / "secret"
         subprocess.run(["xcrun", "clang", "-o", probe, VISUAL / "probe.c"], check=True)
@@ -233,13 +257,8 @@ class Mac(unittest.TestCase):
         stuck = self.work / "stuck.c"
         stuck.write_text("#include <unistd.h>\nint main(void) { for (;;) pause(); }\n")
         subprocess.run(["xcrun", "clang", "-o", self.work / "stuck", stuck], check=True)
-        machine = subprocess.run(["uname", "-m"], capture_output=True, text=True).stdout.strip()
-        subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-warnings-as-errors",
-                        "-target", f"{machine}-apple-macosx14.0", "-O", ROOT / "apps/desktop/macOS/Core/PageDocument.swift",
-                        ROOT / "apps/desktop/macOS/Core/Confinement.swift",
-                        ROOT / "apps/desktop/macOS/Core/BloodletterScene.swift",
-                        ROOT / "apps/desktop/macOS/Core/ExtractedWebPage.swift",
-                        CLIENT, VISUAL / "renderer.swift", "-o", self.work / "renderer"], check=True)
+        subprocess.run([ROOT / "tools/swift-mac.sh", "-warnings-as-errors", "-O",
+                        VISUAL / "renderer.swift", "-o", self.work / "renderer"], check=True)
         run = subprocess.run([self.work / "renderer", READER, client.FONTS, VISUAL / "corpus", self.work / "stuck"],
                              capture_output=True, text=True, timeout=60)
         self.assertIn("DocumentRenderer passed", run.stdout, run.stdout + run.stderr)

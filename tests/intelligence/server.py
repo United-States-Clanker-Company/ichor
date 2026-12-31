@@ -40,6 +40,15 @@ PAGES = {
                 '<label>Expiry month <select name="exp"><option>01</option></select></label><button>Sign in</button></form>',
     "/clobber": '<title>Clobber</title><form action="/submitted" method="post"><input name="elements" value="x"><input name="target"><input name="action">'
                 '<input name="requestSubmit"><label>Password <input type="password" name="p" value="old"></label><button>Go on</button></form>',
+    "/buttons": '<title>Buttons</title><form action="/submitted" method="post"><input name="q" value="draft">'
+                '<button type="button">Arrange</button><button type="reset">Start over</button>'
+                '<input type="reset" value="Clear entries"><button>Send message</button></form>',
+    "/order": '<title>Order</title><base href="/books/editions/"><form action="/fallback">'
+              '<input type="hidden" name="edition" value="linen">'
+              '<button name="order" value="yes" formaction="../reserve" formmethod="post">Reserve</button>'
+              '<button formaction="{other}/collect">Send abroad</button>'
+              '<button formaction="data:,invalid">Unsupported</button></form>'
+              '<a href="urn:example:books">Catalogue name</a>',
     "/away": '<title>Away</title><form action="{other}/collect" method="post"><label>Email <input name="email"></label><button>Send message</button></form>',
     "/many": '<title>Many</title><form action="/submitted" method="post">' + "".join(f'<label>Field {n} <input name="F{n}" value="{n}"></label>' for n in range(45))
              + '<label>Long <input name="long" value="' + "x" * 600 + '"></label><button>Send message</button></form>'

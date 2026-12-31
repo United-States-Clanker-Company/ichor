@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGET = os.uname().machine + "-apple-macosx14.0"
 
 
 def build(folder, extra=(), optimize="-Onone", hook="Driver.start { delegate.active }"):
@@ -25,21 +24,25 @@ def build(folder, extra=(), optimize="-Onone", hook="Driver.start { delegate.act
     info["CFBundleIdentifier"] = "org.ichor.trial"
     del info["CFBundleURLTypes"]
     plist.write_bytes(plistlib.dumps(info))
-    sources = [p for p in (ROOT / "apps/desktop/macOS").rglob("*.swift") if p.name != "Ichor.swift"]
-    main = (ROOT / "apps/desktop/macOS/Ichor.swift").read_text()
+    sources = [p for p in (ROOT / "apps/macos").rglob("*.swift") if p.name != "Ichor.swift"]
+    main = (ROOT / "apps/macos/Ichor.swift").read_text()
     marker = "app.run()"
     if main.count(marker) != 1:
         raise RuntimeError("Cannot attach the driver to Ichor's main entry point")
     (folder / "Ichor.swift").write_text(main.replace(marker, f"AppDelegate.onDidFinishLaunching = {{ delegate in {hook} }}\n        {marker}"))
-    subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-target", TARGET, optimize, "-wmo", "-num-threads", "4",
+    subprocess.run([ROOT / "tools/swift-mac.sh", optimize, "-wmo", "-num-threads", "4",
                     *sources, folder / "Ichor.swift", ROOT / "tests/ui/Focus.swift", ROOT / "tests/ui/Driver.swift", *extra, "-o", bundle / "Contents/MacOS/Ichor"], check=True)
-    subprocess.run(["codesign", "-f", "--options", "runtime", "--entitlements", ROOT / "apps/desktop/macOS/Ichor.entitlements", "-s", "-", bundle], check=True, capture_output=True)
+    subprocess.run(["codesign", "-f", "--options", "runtime", "--entitlements", ROOT / "apps/macos/Ichor.entitlements", "-s", "-", bundle], check=True, capture_output=True)
     return bundle
 
 
 class App:
-    def __init__(self, bundle, home, activate=True):
+    def __init__(self, bundle, home, activate=True, mock_provider=False):
         env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {"ICHOR_HOME": str(home)}
+        if mock_provider:
+            if bundle.name != "Loopback.app":
+                raise ValueError("Synthetic keys require the loopback helper")
+            env.update(OPENAI_API_KEY="mock-only-openai", ANTHROPIC_API_KEY="mock-only-anthropic")
         self.log = open(Path(home).with_suffix(".stderr"), "a")
         self.process = subprocess.Popen([bundle / "Contents/MacOS/Ichor", "-ApplePersistenceIgnoreState", "YES"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.log, env=env, text=True, bufsize=1)

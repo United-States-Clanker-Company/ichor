@@ -12,7 +12,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 xcrun swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target arm64-apple-macosx14.0 -O \
-    apps/desktop/macOS/Core/*.swift apps/desktop/macOS/Recall/*.swift \
+    apple/Sources/IchorCore/*.swift apple/Sources/IchorCore/Recall/*.swift \
     tests/recall/Checks.swift tests/recall/Corpus.swift tests/recall/*Tests.swift -o "$work/recall-tests"
 status=0
 "$work/recall-tests" behaviour "$work" > "$work/behaviour.log" 2>&1 & behaviour=$!

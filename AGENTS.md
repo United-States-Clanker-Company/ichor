@@ -3,11 +3,22 @@ Run `blood guide` for syntax and laws, `blood guide std` for typed stdlib signat
 Run `blood check` and `blood test` after edits. Both auto-sync disk.
 Keep `engine/bloodletter` independent of apps, providers and system services.
 Run `tools/check.sh` to verify standalone Bloodletter, Ichor rendering and both plugins offline.
+Build the Mac host with `tools/build-desktop.sh` and run `tools/check-desktop.sh` after Mac or shared changes.
+Run `ICHOR_APP_BUNDLE="$PWD/.build/Ichor.app" swift test --package-path apple -j 3` after building the Mac bundle. Reader tests need its helper and fonts.
+Use `tools/build-ios.sh` and `tools/build-ios.sh --experimental` for the iOS schemes.
+Run `python3 -B tests/ios/run.py --test StartAndBrowsing` for a focused check of both products on a disposable simulator.
+Run `tools/check-ios.sh` on Apple silicon for device builds and isolated simulator tests.
+Use `tools/check-products.sh --assets-only` for offline source asset and website checks.
+Run `tools/check-all.sh --matrix` to verify all products and screen sizes.
+Keep WebKit in WebKitWeb and the standard iOS target. The Mac and
+experimental app must stay independent of WebKit, WebCore, JavaScriptCore
+and SwiftUI. Use temporary libraries, loopback fixtures and mock providers.
+See [verify-ichor](.agents/skills/verify-ichor/SKILL.md) for isolated runs and evidence.
 
 ## Commit messages
 
 Every commit must follow the [Go commit message guide](https://go.dev/wiki/CommitMessage).
-Start with the affected package or directory, as in `apps/desktop: restore the active tab`.
+Start with the affected package or directory, as in `apps/macos: restore the active tab`.
 Use `all` for workspace-wide changes. Begin the summary with a lowercase
 imperative verb and omit the final period.
 

@@ -11,26 +11,26 @@ priv fn receive(mut buffer: std.bytes.Bytes, size: u64) -> bool needs { std.sys.
 
 /// Serves one document over standard input and output until the host closes the pipe.
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    let session = Session.new()
+    let session = reader_session.Session.new()
     let buffer = std.bytes.Bytes.new()
     try {
         loop {
             buffer.clear()
-            if !receive(mut buffer, HEADER)? {
+            if !receive(mut buffer, reader_session.HEADER)? {
                 if buffer.is_empty() { break 0 }
-                std.sys.Stdio.write_out(refusal("framing", "request header is truncated"))?
+                std.sys.Stdio.write_out(reader_session.refusal("framing", "request header is truncated"))?
                 break 1
             }
             let header = std.bytes.Reader.new(buffer)
             let size = (header.u32_be() ?? 0).to_u64()
             let kind = header.u8() ?? 0
             buffer.clear()
-            if size > payload_limit(kind) {
-                std.sys.Stdio.write_out(refusal("framing", "request is larger than its limit"))?
+            if size > reader_session.payload_limit(kind) {
+                std.sys.Stdio.write_out(reader_session.refusal("framing", "request is larger than its limit"))?
                 break 1
             }
             if !receive(mut buffer, size)? {
-                std.sys.Stdio.write_out(refusal("framing", "request is truncated"))?
+                std.sys.Stdio.write_out(reader_session.refusal("framing", "request is truncated"))?
                 break 1
             }
             std.sys.Stdio.write_out(session.answer(kind, buffer))?

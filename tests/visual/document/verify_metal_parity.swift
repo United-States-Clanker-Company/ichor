@@ -1,5 +1,9 @@
 import CoreGraphics
 import Foundation
+import IchorCore
+import IchorMetal
+import IchorReader
+import IchorUI
 import Metal
 
 /// Verifies deterministic pixel equivalence between Bloodletter's CPU software renderer

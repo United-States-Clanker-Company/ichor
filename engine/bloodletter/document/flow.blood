@@ -298,9 +298,15 @@ priv fn Scene.figure(mut out: Scene, doc: Document, mut fonts: Fonts, pictures: 
         if raster is .Some(index) {
             let w = picture.width * POINT
             let h = picture.height * POINT
-            if w == 0 || h == 0 {
-                w = pictures.list[index].width.to_i64() * POINT
-                h = pictures.list[index].height.to_i64() * POINT
+            let pw = pictures.list[index].width.to_i64()
+            let ph = pictures.list[index].height.to_i64()
+            if w == 0 && h == 0 {
+                w = pw * POINT
+                h = ph * POINT
+            } else if w == 0 {
+                w = std.num.max(1, h * pw / ph)
+            } else if h == 0 {
+                h = std.num.max(1, w * ph / pw)
             }
             if w > width { h = std.num.max(1, h * width / w); w = width }
             if h > s.tallest { w = std.num.max(1, w * s.tallest / h); h = s.tallest }

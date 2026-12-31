@@ -2,11 +2,15 @@
 
 Recall lets someone find a page from what they remember of it, as in “that article about database indexing I read last Tuesday”. This document covers how it searches, what it keeps and what it deletes. [ARCHITECTURE.md](ARCHITECTURE.md) covers where the file lives and who may open it.
 
-Each profile has one [`Recall`](../apps/desktop/macOS/Recall/Recall.swift) actor, which owns that profile's `Memory.sqlite`. A private window uses `Recall()`, which records nothing.
+Each profile has one [`Recall`](../apple/Sources/IchorCore/Recall/Recall.swift) actor, which owns that profile's `Memory.sqlite`. The [shared browser session](../apple/Sources/IchorCore/BrowserSession.swift) never opens a Recall database for a private context.
+
+Mac and iOS search locally in the current profile. The iOS address field also lists open tabs and history. Only submitting a web search sends the query to the chosen search engine.
+
+When a date or topic finds an article but no tab title or address matches the query, iOS uses the recalled addresses to find open tabs. Choosing a tab returns to the original reading position. Choosing the excerpt opens a separate passage. If the live article has changed, a matching saved edition can reveal the passage. [VisitRecorder](../apple/Sources/IchorCore/Recall/VisitRecorder.swift) suppresses position updates for passage visits, so following a match leaves the earlier reading position intact.
 
 ## How a search works
 
-1. [`RecallQuery`](../apps/desktop/macOS/Recall/RecallQuery.swift) takes out the time, the site and phrases such as “that article about”. What remains are the words.
+1. [`RecallQuery`](../apple/Sources/IchorCore/Recall/RecallQuery.swift) takes out the time, the site and phrases such as “that article about”. What remains are the words.
 2. SQLite FTS5 ranks whole pages by those words with BM25. Titles and hosts have an index of their own. A word the index lacks is tried as the start of a longer word, then as a misspelling.
 3. The time and site scale each page's score. They rank pages and do not exclude them, because people misremember dates. If the text has only a time or a site, the search lists every page that fits.
 4. The passages of the 20 leading pages are read again. The passage holding most of the rare words becomes the excerpt and decides 65% of the final score.
@@ -58,7 +62,7 @@ Opening takes 351 ms, mostly SQLite's check of the whole file. Deleting one page
 
 ## What is never stored
 
-[`KeptAddress`](../apps/desktop/macOS/Recall/KeptAddress.swift) decides the form in which an address is remembered. Links and titles inside snapshots go through it too.
+[`KeptAddress`](../apple/Sources/IchorCore/Recall/KeptAddress.swift) decides the form in which an address is remembered. Links and titles inside snapshots go through it too.
 
 - Only `http`, `https` and `file` addresses are kept.
 - User names and passwords are removed.
@@ -70,6 +74,19 @@ Opening takes 351 ms, mostly SQLite's check of the whole file. Deleting one page
 The rule reads names and shapes. A short secret under an ordinary name would be kept.
 
 ## What deletion means
+
+Allowing a site again starts a new history for it. Ichor first removes
+visits made while the site was excluded, including references in Back,
+resting tabs and saved sessions. The currently displayed document stays
+visible. A new visit can then be remembered.
+
+Each main document commit dates both the visit and the tab, including
+navigation inside a tab that has stayed selected for hours. A time range
+includes its start and excludes its end. Recall can remove individual
+visits. Session histories without dates for each entry are cleared as a
+unit when the tab's last activity falls inside the range.
+
+The session invalidates pending saves and checks the owning profile again after asynchronous work. It also filters affected open and closed tab histories, including opaque engine state inside a Reader restore record. Removing a profile schedules website data and local file removal. Startup retries unfinished removals.
 
 When `forget` returns, the page's text, words, title, address, snapshots, pictures and reading position are gone from the database, its log and its shared-memory file. The tests search the bytes of all three.
 

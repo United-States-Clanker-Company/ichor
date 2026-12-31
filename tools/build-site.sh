@@ -3,9 +3,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 mode=${1:-}
-native=apps/desktop/macOS
-icon=$native/Artwork/Ichor.png
-set -- "$native/Artwork/Etching/Pass.jpg" "$native/Artwork/Etching/Pass.mp4" "$native/Fonts/GrenzeGotisch.ttf" "$native/Fonts/OFL.txt"
+icon=assets/icons/Ichor.icon/Assets/Ichor.png
+set -- "assets/artwork/Etching/Pass.jpg" "assets/artwork/Etching/Pass.mp4" "assets/fonts/GrenzeGotisch.ttf" "assets/fonts/OFL.txt"
 
 case "$mode" in
     --unchanged)

@@ -1,4 +1,6 @@
+import BloodletterWeb
 import Foundation
+import IchorCore
 
 /// Minimal native Bloodletter + URLSession host satisfying `AutomationHost`. Zero WebKit.
 @MainActor final class TestHost: AutomationHost {
@@ -128,7 +130,22 @@ import Foundation
 
         let incomplete = try await self.run([page("/form"), .submit(label: "Send message")])
         stopped(incomplete.0, "still needs something")
-
+        let postsBeforeButtons = try await hits()[0].filter { $0[0] == "POST" }.count
+        for title in ["Arrange", "Start over", "Clear entries"] {
+            let (result, approvals, _) = try await self.run([page("/buttons"), .click(label: title)])
+            stopped(result, "unsupported")
+            check(approvals.isEmpty, "an unsupported form action is never offered for approval")
+        }
+        check(try await hits()[0].filter { $0[0] == "POST" }.count == postsBeforeButtons, "non-submit controls send nothing")
+        let (sent, approvals, _) = try await self.run([page("/buttons"), .click(label: "Send message")])
+        check(sent.outcome == .finished && approvals.count == 1, "clicking the default submit button requires approval")
+        check(try await hits()[0].filter { $0[0] == "POST" }.count == postsBeforeButtons + 1, "the approved click submits exactly once")
+        let (order, review, _) = try await self.run([page("/order"), .click(label: "Reserve")])
+        check(order.outcome == .finished && review.count == 1, "the submitter needs one approval")
+        check(review.first?.facts.contains(.init(name: "Goes to", value: services.site + "/books/reserve")) == true &&
+              review.first?.facts.contains(.init(name: "Method", value: "POST")) == true, "approval shows the effective destination and method")
+        let orders = try await hits()[0].filter { $0[1].hasPrefix("/fallback") || $0[1].hasPrefix("/books/") }
+        check(orders == [["POST", "/books/reserve", "edition=linen&order=yes"]], "only the approved request reached the site")
         for (label, reason) in [("Do it", "can’t tell"), ("Delete account", "lasting effect"), ("Icon only", "can’t tell")] {
             let (run, asked, _) = try await self.run([page("/start"), .click(label: label)])
             check(run.outcome == .finished && asked.count == 1 && asked[0].reason.contains(reason), "\(label) asks: \(asked.map(\.reason)) \(run.states)")
@@ -146,6 +163,13 @@ import Foundation
 
     /// Fields past the ones shown are counted, long values say so, and changing either after approval stops the run.
     func unseen() async throws {
+        let overwrite = try await run([page("/many"), .fill(label: "Long", value: "replacement")]) { _ in
+            if let field = self.host.automationExtracted?.controls.first(where: { $0.name == "long" }) {
+                self.host.page.controlValues[field.id] = String(repeating: "x", count: 599) + "y"
+            }
+            return true
+        }
+        stopped(overwrite.0, "changed after it was shown")
         let submit: [AutomationStep] = [page("/many"), .submit(label: "Send message")]
         for (fieldName, nextValue) in [("F43", "changed"), ("long", String(repeating: "x", count: 599) + "y")] {
             let before = try await hits()[0].filter { $0[0] == "POST" }.count
@@ -192,6 +216,15 @@ import Foundation
         let (form, asked, _) = try await run([page("/away"), .fill(label: "Email", value: "a@b.test"), .submit(label: "Send message")])
         stopped(form, "does not include")
         check(asked.count == 1, "a form that posts elsewhere is refused before asking")
+        for (label, reason) in [("Send abroad", "does not include"), ("Unsupported", "invalid destination")] {
+            let (result, approvals, _) = try await run([page("/order"), .submit(label: label)])
+            stopped(result, reason)
+            check(approvals.isEmpty, "refuse a disallowed submitter before approval")
+        }
+        check(try await hits()[0].allSatisfy { !$0[1].hasPrefix("/fallback") }, "a refused button never submits to the default address")
+        let (unsupported, prompts, _) = try await run([page("/order"), .click(label: "Catalogue name")])
+        stopped(unsupported, "unsupported destination")
+        check(prompts.isEmpty, "an unsupported link does not ask to open a relative address")
         check(try await hits()[1].count == before, "no request reached the other site")
         check(host.automationGate == nil, "the gate is removed after a run")
         stopped(try await run([.read]).0, "No page is open")

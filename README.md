@@ -1,25 +1,55 @@
 # Ichor
 
-Ichor is a native macOS browser for people who keep a lot open and want to find it again. WebKit runs websites. **Bloodletter**, an engine written in [Blood](https://github.com/anomalyco/blood), draws articles, offline copies and PDFs in a sandboxed process of its own.
+Ichor is a native browser for Mac, iPhone and iPad. Keep hundreds of tabs in workspaces, remember a line from an article and go back to that passage. Search your history on the device, then save a copy to read offline.
 
-**[Download for Mac](https://ichor.rip/)** · [Build on macOS](#run-the-desktop-app) · [What it does](#what-it-does) · [Privacy](#privacy) · [Use the CLI](#run-the-headless-cli) · [Explore Bloodletter](docs/DESIGN.md)
+**[Download for Mac](https://ichor.rip/)** · [Build for Mac](#run-the-desktop-app) · [Run on iOS](#run-on-iphone-or-ipad) · [Privacy](#privacy) · [CLI](#run-the-headless-cli) · [Architecture](docs/ARCHITECTURE.md)
 
-![Ichor’s Etching start page with a moonlit castle, three sample pages and vertical tabs on the left](docs/ichor.webp)
+<img src="docs/ichor.webp" width="75%" alt="The Mac start page with vertical tabs, a moonlit castle and three illustrated articles"> <img src="docs/iphone.webp" width="22.3%" alt="The iPhone start page with the Etching animation above the sample articles and search field">
+
+Both apps draw their interface with Metal. **Bloodletter**, written in [Blood](https://github.com/anomalyco/blood), lays out articles and offline copies. The three shared schemes in [Ichor.xcodeproj](Ichor.xcodeproj) select their live web engine at build time.
+
+| Scheme | Native host | Live websites | Reader |
+|---|---|---|---|
+| Ichor Mac | AppKit | Bloodletter and URLSession | Sandboxed helper |
+| Ichor iOS | UIKit | Interactive WKWebView | Bloodletter static library |
+| Ichor iOS Experimental | UIKit | Bloodletter and URLSession | Bloodletter static library |
+
+The independent engine reads supported HTML, follows links and submits supported forms. Sites that require JavaScript or a full CSS engine need the standard iOS build. The experimental app has its own bundle identifier and library.
+
+For faster startup, install Xcode’s [optional Metal compiler](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components) once with `xcodebuild -downloadComponent metalToolchain`. All builds work without it. In that case the app compiles the same shaders at launch.
 
 ## Run the desktop app
 
-Use macOS Golden Gate (27) or later with Swift 6, Xcode command line tools and Blood 0.0.22. From the repository root, run
+Use macOS 27 or later, Swift 6, Xcode and the [pinned](workspace.blood) Blood 0.0.22 toolchain. Run commands at the repository root. For a fresh development library, launch the executable with a temporary home.
 
 ```sh
 tools/build-desktop.sh
-open .build/Ichor.app
+ICHOR_HOME="$(mktemp -d)" .build/Ichor.app/Contents/MacOS/Ichor
 ```
 
-The build signs the bundle ad hoc. Set `ICHOR_SIGN_IDENTITY` to a certificate name to sign with your own identity, which lets macOS remember permissions between builds.
+Use `open .build/Ichor.app` for the regular library. The build signs the bundle ad hoc. Set `ICHOR_SIGN_IDENTITY` to a certificate name to sign with your own identity, which lets macOS remember permissions between builds.
 
 Press **⌘L** and type an address, some words to search for, or a file path. Press **⌘K** to find any command, tab, workspace or page you have visited.
 
-### Publish the download page
+## Run on iPhone or iPad
+
+Use Apple silicon with full Xcode selected and an installed iOS Simulator runtime. The app targets iOS 17 and later. The builds here were tested with Xcode 27.3, Swift 6.4.4, the iOS 27.3 runtime and Blood 0.0.22. Pick an available simulator from the first command and substitute its UDID.
+
+```sh
+xcrun simctl list devices available
+tools/build-ios.sh --run <simulator-udid>
+tools/build-ios.sh --experimental --run <simulator-udid>
+```
+
+Omit `--run <simulator-udid>` to build without installing. Use `--device --release` instead for an unsigned arm64 device build. You can also open the project in Xcode and run a shared scheme. Each iOS build compiles the matching Blood library automatically. To build just the libraries and generated headers in `.build/bloodletter`, run `tools/build-bloodletter.sh all`, or select `ios-arm64`, `ios-sim-arm64` or `macos`. The Mac library is used in tests. The desktop app keeps its reader in a separate process.
+
+Choose a sample or tap the search field. Local tabs, history and remembered passages appear as you type. Choose a result or explicitly submit a web search. Swipe across the address to switch tabs. Tap the tab count to open the workspace, long press a row to pin or group it, and swipe left to close. On a wide iPad the list stays beside the page.
+
+Tap the book to read an article and the type control to adjust it. **More actions ▸ Save offline** adds it to **Saved pages**. To bring a link in from another app, choose Ichor in the share sheet, then open Ichor and confirm the destination workspace while online. The extension queues a URL. Wait for the offline save to finish before disconnecting.
+
+Installation on a physical device requires your own team and provisioning for the app, extension and matching App Group. See [Apple distribution and limits](docs/APPLE-DISTRIBUTION.md) for browser entitlements and review requirements. A simulator or unsigned build says nothing about approval.
+
+## Mac distribution
 
 Vercel publishes [ichor.rip](https://ichor.rip/) from `master` and builds previews for other branches. It watches [site](site/), the artwork and fonts the page uses, [the build script](tools/build-site.sh) and [vercel.json](vercel.json). Run `tools/build-site.sh --web` to assemble the same page in `.build/site` with the current download.
 
@@ -36,7 +66,7 @@ After the upload succeeds, copy `.build/site/Ichor.dmg.sha256` to `site/Ichor.dm
 
 The disk image contains `Ichor.app` and a shortcut to Applications. The default build signs the app ad hoc and does not notarize it.
 
-## What it does
+## What it does on Mac
 
 | | |
 |---|---|
@@ -67,26 +97,28 @@ Every command appears in the menus and the palette. Change any shortcut in **Set
 
 Ichor stores no passwords. **Page ▸ Open Passwords** opens Apple’s Passwords app, and its fields paste as usual.
 
-macOS does not fill passwords or offer passkeys on web pages in this build. In a test on macOS 27.3, AutoFill was unavailable both in the Edit menu and in a password field’s own menu. Passkeys need [an entitlement that Apple grants to browser developers](https://developer.apple.com/forums/thread/829169). If your team has it, set `ICHOR_SIGN_IDENTITY`, `ICHOR_ENTITLEMENTS` and `ICHOR_PROFILE` when you build. That path is untested.
+The independent engine does not implement web passkeys. Treat the ability to launch Passwords separately from authentication on a website.
 
 ### Local pages
 
-Bloodletter draws local HTML files that fit its [small fixture language](#fixture-language), up to 64 KiB. If it cannot draw one, choose **Open With WebKit**. PNG export works on pages Bloodletter drew.
+Bloodletter draws local HTML files that fit its [small fixture language](#fixture-language), up to 64 KiB. PNG export is available for these frames. The independent browser reports an error for unsupported content.
 
 ## Privacy
 
-- **History stays on this Mac.** Ichor remembers the address, title and text of pages you read, per profile. It never stores form contents, or the text of pages that ask for a password or card. It drops credentials and secret-looking parameters from addresses.
-- **You control it.** Settings ▸ Memory turns recording off, excludes sites, limits how long history is kept, shows what is stored, and deletes by page, site, time or everything. Deleting also clears the search index, offline copies and closed tabs.
-- **Private windows** use memory only. Files you download from them are kept.
+- **Recall stays on the device.** It remembers addresses, titles and passages per profile. Recall omits form values and sensitive documents and filters addresses before indexing. Browser sessions, downloaded files and website data have separate lifetimes.
+- **You control it.** Use Settings ▸ Memory on Mac or Settings ▸ Recall on iOS to turn recording off, exclude sites and clear Recall. In History on iOS, swipe to forget a page or hold for site actions. Mac also offers retention limits and deletion by time. Deleting history clears matching entries in the search index, offline copies and closed tabs.
+- **Privacy on iPhone and iPad.** Open Settings ▸ Privacy in Ichor to see what stays on your device, when a site or search engine sees a request and how to clear different types of data.
+- **Private browsing** uses an in-memory session and ephemeral website data. Files explicitly downloaded from a Mac private window are kept. The iOS apps disable private downloads and offline saving. Sharing and copying can send data outside Ichor.
 - **AI requests are yours to send.** Before anything leaves, Ichor shows the provider, model, pages, passages and the exact bytes. What you review is what is sent. API keys live in the macOS Keychain or your environment.
 - **Pages are data.** Text in a page cannot start an action, add a source or grant a permission. See [how that is enforced](docs/INTELLIGENCE.md).
 
-Data lives in `~/Library/Application Support/Ichor`. [ARCHITECTURE.md](docs/ARCHITECTURE.md) lists each file and who writes it.
+Mac data lives in `~/Library/Application Support/Ichor`. The iOS apps each use the corresponding folder inside their own sandbox. [ARCHITECTURE.md](docs/ARCHITECTURE.md) lists the storage owners.
 
 ## Known limits
 
-- Reader mode hands pages in Chinese, Japanese, Korean, Arabic, Hebrew and other scripts its fonts lack to WebKit, and says so.
-- Find in page does not search inside frames from other sites, and cannot count matches in PDFs.
+- Bloodletter reports unsupported fonts and documents. On standard iOS you can keep reading the live page in WebKit.
+- Captures and passage search in the standard iOS browser are limited to accessible page text. Some pages, frames and PDFs have no extractable article.
+- Research, provider access and automation are Mac features. There is no sync service.
 - Web notifications and browser extensions are not supported.
 - Recall understands dates in English only, and works best with words that were on the page.
 - [Performance](docs/PERFORMANCE.md#the-browser) lists the measured results, including the targets missed.
@@ -173,9 +205,13 @@ Each package has its own manifest and version. The root workspace resolves local
 
 | Directory | Responsibility |
 |---|---|
-| [apps/ichor](apps/ichor) | Browser logic for provider selection, question validation and preview or send |
-| [apps/desktop](apps/desktop) | The macOS browser in SwiftUI and WebKit, and the Blood helper for local rendering and provider requests |
+| [packages/ichor](packages/ichor) | Browser logic for provider selection, question validation and preview or send |
+| [apps/macos](apps/macos) and [apps/ios](apps/ios) | AppKit and UIKit hosts, target-specific engine integration and native interaction |
+| [apple](apple) | Local Swift package with the core, Metal, UI, Reader and two web engines |
+| [assets](assets) | Shared artwork, fonts, licenses and app icon |
+| [apps/desktop-helper](apps/desktop-helper) | Blood helper for local rendering and provider requests |
 | [apps/reader](apps/reader) | The sandboxed helper that draws documents with Bloodletter |
+| [packages/reader-session](packages/reader-session) and [packages/reader-ffi](packages/reader-ffi) | Transport-independent document session and in-process C interface |
 | [apps/headless](apps/headless) | CLI entry point, file I/O, streaming PPM export and diagnostics |
 | [engine/bloodletter](engine/bloodletter) | HTML parser, DOM, CSS, layout, paint, viewport text and rasterization |
 | [plugins/chatgpt](plugins/chatgpt) and [plugins/claude](plugins/claude) | Provider endpoints, credentials, request formats and reply parsing |
@@ -188,10 +224,31 @@ Each package has its own manifest and version. The root workspace resolves local
 
 ## Verification
 
-On macOS with Python 3, run `tools/check-desktop.sh` to build and verify the signed bundle and test it. Tests use a loopback website, synthetic keys and mock providers.
+Run `tools/check-all.sh --matrix` for the offline workspace, signed Mac app, local disk image and site, both mobile apps, unsigned device builds and the full simulator matrix. Use Python 3.9 or later and an Apple silicon Mac with a logged-in graphical session. Tests use throwaway libraries, loopback sites, synthetic keys and mock providers.
+
+The UI tests use English system controls. The default simulator is an iPhone 17. The matrix adds an iPhone SE (3rd generation), an iPhone 17 Pro Max and an 11-inch iPad Pro (M4). The iOS 27.3 runtime includes all four. Install it in Xcode Settings ▸ Components or use `--device compact` with a runtime that supports the SE. The driver checks all requested sizes before creating a simulator.
+
+```sh
+blood check
+blood test
+tools/check.sh
+tools/check-desktop.sh
+ICHOR_APP_BUNDLE="$PWD/.build/Ichor.app" swift test --package-path apple -j 3
+tools/check-ios.sh
+python3 -B tests/ios/run.py --product standard --device tablet --test StartAndBrowsing
+python3 -B tests/ios/run.py --release --test Performance
+```
+
+The Swift integration tests use the sandboxed helper and fonts from the desktop build. For those tests alone, run `tools/build-desktop.sh` first. The mobile driver creates and removes its own simulators. It saves screenshots, requests, XCTest logs and timing data below `.build/verify-ichor`. Use `tools/check-ios.sh --help` for the available filters. See [the native interface](docs/BLOODLETTER-ABI.md) for transport tests.
+
+Use `tools/check-products.sh --assets-only` for an offline check of source assets and website references. With no arguments, `tools/check-products.sh` checks the terminal Mac app and the most recently built pair of iOS apps for each SDK. Pass explicit `.app` paths to check a particular configuration or archive.
 
 | Suite | What it proves |
 |---|---|
+| [apple/Tests](apple/Tests) | Session state, database compatibility, engine isolation, document scenes, geometry and resource lifetime |
+| [tests/ios](tests/ios) | Actual iPhone and iPad interactions, navigation, workspace and profile isolation, saved copies, sharing and accessibility |
+| [tests/ffi](tests/ffi) | Real document and scene comparisons across helper and library transports |
+| [tests/apple](tests/apple) | Contents and linked frameworks of packaged products, extensions and local distribution assets |
 | [tests/ui](tests/ui/test_app.py) | Drives a copy of the app through its window with key presses and clicks. Covers restore after kills, damaged data, downloads, profiles, private windows, resting tabs, 400 tabs, recall, reader, research and automation. |
 | [tests/unit](tests/unit/BrowserTests.swift) | Lifecycle, eviction, pane and shortcut rules, address parsing, storage transactions and page capture |
 | [tests/intelligence](tests/intelligence/run.sh) | Reviewed bytes equal sent bytes, hostile pages, citations, extraction and automation limits |
@@ -204,7 +261,7 @@ To compare speed, memory and energy with an earlier revision, build the app, the
 
 ```sh
 mkdir -p .perf
-python3 tools/compare-browser.py 1781d32 > .perf/browser.jsonl
+python3 tools/compare-browser.py c75d08d > .perf/browser.jsonl
 ```
 
 The [report](docs/PERFORMANCE.md#the-browser) explains each measurement.

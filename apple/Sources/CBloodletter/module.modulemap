@@ -1,0 +1,4 @@
+module CBloodletter {
+    header "include/Bloodletter.h"
+    export *
+}

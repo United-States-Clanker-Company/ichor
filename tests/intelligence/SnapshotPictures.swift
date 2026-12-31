@@ -1,6 +1,8 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import IchorMetal
+import IchorUI
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -39,8 +41,9 @@ import UniformTypeIdentifiers
 
     private func saveAutomation(_ session: AutomationSession, name: String) throws {
         let w = 440, h = 640
-        let layer = RetainedLayer(clipRect: CGRect(x: 0, y: 0, width: w, height: h), scale: 2)
-        ChromeRenderer.renderAutomationDrawer(into: layer, rect: CGRect(x: 0, y: 0, width: w, height: h), session: session, hoveredID: nil)
+        let layer = DesktopLayer(clipRect: CGRect(x: 0, y: 0, width: w, height: h), scale: 2)
+        let controls = ReviewControls(layer: layer, active: nil, hovered: nil) { _, _ in }
+        AutomationDrawer().draw(in: layer.clipRect, controls: controls, session: session)
         guard let img = MetalRenderer().renderOffscreen(layers: [layer], width: w * 2, height: h * 2, clearColor: .chrome) else { return }
         let url = folder.appending(path: name + ".png")
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }

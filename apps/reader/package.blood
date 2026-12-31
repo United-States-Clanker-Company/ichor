@@ -4,6 +4,6 @@ Package {
     entry: "reader.main"
     caps: [.Stdio]
     deps: [
-        Dep { name: "bloodletter" }
+        Dep { name: "reader_session" }
     ]
 }

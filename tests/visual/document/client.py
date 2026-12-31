@@ -1,11 +1,11 @@
-"""Talks to BloodletterReader over its framed pipes. See apps/reader/session.blood."""
+"""Talks to BloodletterReader over its framed pipes. See packages/reader-session/session.blood."""
 import json
 import pathlib
 import struct
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-FONTS = ROOT / "apps/desktop/macOS/Fonts"
+FONTS = ROOT / "assets/fonts"
 ROLES = ["Literata-Regular", "Literata-Italic", "Literata-Bold", "Literata-BoldItalic",
          "JetBrainsMono-Regular", "GrenzeGotisch", "IchorSymbols-Regular"]
 

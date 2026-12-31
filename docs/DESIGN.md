@@ -2,13 +2,15 @@
 
 **Decision.** Build the web engine in Blood, beginning with a deterministic CPU renderer. Keep a single owner for the live web document. Let a separate compositor present complete revisions while the owner works on the next one. Cache layout in local coordinates so moving a paragraph can cost less than measuring it again.
 
-**Status.** [The runnable slice](../README.md) handles local documents, a limited cascade, block layout, text edits and software paint in one process. The macOS app and CLI support [explicit page questions](../README.md#ask-chatgpt-or-claude-about-a-page) over HTTPS. A [document engine](#9-the-document-engine) draws extracted page content for reader mode, archives and export in a sandboxed helper. The desktop app uses WebKit for remote websites. The Bloodletter process model, web standards support, scripting, general web networking, GPU and isolation below are proposals. None should be assumed present in the executable.
+**Current implementation.** [Ichor](../README.md) uses Bloodletter for Reader and saved documents on both Apple platforms. Mac and experimental iOS use it for live HTML, with native networking in [BloodletterWeb](../apple/Sources/BloodletterWeb). Standard iOS uses WKWebView for live websites. All three products present Bloodletter scenes and browser controls with [IchorMetal](../apple/Sources/IchorMetal). The headless CLI and local file path also exercise the CPU renderer. [Architecture](ARCHITECTURE.md) describes shipping code and ownership.
+
+Sections 1 through 7 describe a possible broader web engine. The broker, site isolation, JavaScript VM and general CSS pipeline in those sections remain proposals. Bloodletter currently extracts supported HTML into inert documents and a bounded set of controls, with no script execution.
 
 ## 1. What the engine owns
 
 The proposed Bloodletter engine owns navigation policy, resource scheduling, HTML and CSS processing, the DOM, JavaScript execution, layout, hit testing, painting and composition. The embedding application owns windows, tabs, the address bar, history UI and user permission prompts. A host can be a headless test runner or a native app. It supplies surfaces and input without exposing window handles to page code.
 
-Use native adapters for the OS sandbox, authenticated transport, font services, graphics drivers, audio and platform accessibility. The macOS app currently displays CPU-rendered pixels. Metal and system font shaping are future work. Maintain CPU rendering for tests and fallback. Keep the portable algorithms and the JavaScript VM in Blood. Bloodletter has no dependency on Blink, WebKit, Gecko, V8 or a web view.
+Keep platform operations such as process isolation, network policy, display and accessibility in the host. Supply the engine with bytes and limits. Bloodletter has no dependency on Apple frameworks, the embedding application, providers or system services. CPU output provides a reference for Metal on both platforms.
 
 ```text
 Host application
@@ -30,13 +32,15 @@ Browser broker ── assigns document identities and owns the frame tree
 
 The broker owns the mapping from a frame to its live document and permitted process. A cross-site child submits a surface. Its parent receives a surface reference and permitted metadata, never the child's DOM or arbitrary pixel readback. Enforce same-origin checks even among documents placed in the same process. [Site isolation background](https://www.chromium.org/Home/chromium-security/site-isolation/)
 
-### Current macOS host
+### Current Apple hosts
 
-[ARCHITECTURE.md](ARCHITECTURE.md) describes the browser around the engine. Two helpers use Bloodletter there.
+The Mac uses two helpers with different trust boundaries.
 
 The [reader](../apps/reader) draws documents extracted from pages, under a sandbox. [Section 9](#9-the-document-engine) covers it.
 
-The [process adapter](../apps/desktop/macOS/Renderer.swift) passes a local file of at most 64 KiB on stdin to the [Blood helper](../apps/desktop/main.blood), with an empty environment. The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This helper has no OS sandbox. A width change rerenders the loaded snapshot. A cancelled render or a result for a previous revision cannot replace the current frame.
+The [process adapter](../apps/macos/Renderer.swift) passes a local file of at most 64 KiB on stdin to the [Blood helper](../apps/desktop-helper/main.blood), with an empty environment. The helper computes the full layout height at the requested width and returns a binary P6 image. The adapter checks the header, dimensions and byte count before constructing a native image. This helper has no OS sandbox. A width change rerenders the loaded snapshot. A cancelled render or a result for a previous revision cannot replace the current frame.
+
+On iOS the [C interface](../packages/reader-ffi) drives the [same session](../packages/reader-session) in process. [The ABI](BLOODLETTER-ABI.md) documents handle, request and buffer ownership and the limits of cancellation. Document errors return structured refusals. An in-process native fault can terminate the app. The Mac retains its sandbox and process deadline.
 
 ### Proposed host contract
 
@@ -183,7 +187,7 @@ For performance, keep both flat and nested pages, whole-page invalidations and e
 
 ## 8. Native assistant plugins
 
-[Ichor](../apps/ichor/plugins.blood) selects the provider and delivery mode. A user can request an offline preview or explicitly send a question. The [headless host](../apps/headless/main.blood) reads the fixture and lays it out at the same width used for rendering. A live caller can pass an edited surface directly to `ask_surface`.
+[Ichor](../packages/ichor/plugins.blood) selects the provider and delivery mode. A user can request an offline preview or explicitly send a question. The [headless host](../apps/headless/main.blood) reads the fixture and lays it out at the same width used for rendering. A live caller can pass an edited surface directly to `ask_surface`.
 
 [Bloodletter](../engine/bloodletter/paint/excerpt.blood) extracts text from its paint list. It rejects stale layout, excludes hidden or clipped cells and limits text to its backdrop. The engine has no access to credentials, assistant responses or network services.
 
@@ -191,26 +195,27 @@ The [ChatGPT](../plugins/chatgpt/provider.blood) and [Claude](../plugins/claude/
 
 ## 9. The document engine
 
-Reader mode, offline archives, previews and export start from a [`PageDocument`](../apps/desktop/macOS/Core/PageDocument.swift), which holds prose, tables, code and figures and nothing that can act. [Bloodletter](../engine/bloodletter/document) decodes it, sets it in supplied TrueType fonts, and draws device-pixel bands or a PDF. It is separate from the HTML path above and shares only its rectangle fill.
+[PageDocument](../apple/Sources/IchorCore/PageDocument.swift) holds prose, tables, code and figures. Swift validates it before storage and display. The [document engine](../engine/bloodletter/document) decodes the same JSON, sets it in supplied TrueType fonts and produces geometry, glyph masks, a retained scene, reference pixels or PDF. This path serves both live independent browsing and Reader. HTML extraction also returns the supported controls and image references to the native host.
 
 ```text
 PageDocument ──► decode ──► typeset(width, size, fonts) ──► Scene ──► band(rows)   RGB
    JSON          strict         1/1024 point units              ├────► geometry     text ranges, carets, links
+                                                                ├────► BLSC         masks and draw records
                                                                 └────► export_pdf   pages, embedded fonts
 ```
 
 - **One walk places every character.** `Fonts.step` applies kerning and advances. Measuring, painting, selection geometry and PDF export all call it, so they cannot disagree about where a letter is.
 - **Layout ignores the display scale.** Horizontal lengths are 1/1024 point. Vertical lengths are whole 1/64 points, the unit CSS engines use. Baselines land on whole device rows and glyphs on quarter pixels.
 - **Nothing disappears.** Long code lines wrap under a hanging indent, long words break between letters, and wide tables shrink to 70% before their words break. A table that still cannot fit is refused. Alternative text takes the place of a picture that has no pixels.
-- **Refusals are part of the contract.** Layout counts every character that no font can draw. Scripts that need joining, reordering or right-to-left order always count, even when a font has their glyphs. The host then uses WebKit.
+- **Refusals are part of the contract.** Layout counts every character that no font can draw. Scripts that need joining, reordering or right-to-left order always count, even when a font has their glyphs. The host reports the refusal. Standard iOS can still display the original website in WKWebView.
 
 ### Limits on untrusted input
 
 Documents: 4 MiB, 2 MiB of text, 20,000 blocks, 16 levels, 64 table columns, 200,000 cells. Unknown fields, repeated fields, unknown kinds and content on a kind that never shows it are refused. Fonts: 8 MiB each, with every table checked when opened and every outline checked before its first use. A damaged glyph counts as missing. Pictures: 128 MiB together. A band is at most 48 MiB, a layout 400,000 lines, an export 5,000 pages.
 
-### The reader helper
+### Reader session and transports
 
-[`BloodletterReader`](../apps/reader/main.blood) serves one document over stdin and stdout. A frame is a big-endian `u32` payload length, a kind byte and the payload. Each request gets one reply, in order.
+[`BloodletterReader`](../apps/reader/main.blood) serves one document over stdin and stdout on Mac. The iOS transport uses the same request kinds and replies without the pipe headers. A Mac frame is a big-endian `u32` payload length, a kind byte and the payload. Each request gets one reply, in order.
 
 | Request | Payload | Reply |
 |---|---|---|
@@ -220,11 +225,13 @@ Documents: 4 MiB, 2 MiB of text, 20,000 blocks, 16 levels, 64 table columns, 200
 | `L` layout | JSON: `width`, `scale`, `size`, `measure`, `margin`, `leading`, `colors` | `M` JSON: `height`, `pixel_width`, `pixel_height`, `lines`, `missing`, `unknown`, `blocks` as `[id, y, height]` |
 | `B` band | `u32` top and row count, in device pixels | `P` `u32` width, height, then RGB bytes |
 | `G` geometry | as `B` | `T` JSON lines: block `b`, UTF-16 offset `o` and length `n`, `x` `y` `w` `h` in points, carets `c`, link `l`, picture `p` |
+| `H` HTML | `u32` base URL length, UTF-8 URL and HTML | `H` JSON with full and cleaned documents, picture references, controls and forms |
+| `S` scene | As for `B`, with zero rows for the entire document | `S` binary BLSC v1 scene with the glyph masks needed for this revision |
 | `X` export | JSON: `page_width`, `page_height`, `margin`, `size`, `leading`, `colors` | `X` PDF bytes |
 
 A refused request gets `E` with a `code` of `malformed`, `unsupported`, `limit` or `state`, and the session continues. Broken framing gets the code `framing` and ends it.
 
-[`DocumentRenderer`](../apps/desktop/macOS/Reader/DocumentRenderer.swift) starts the helper through `sandbox-exec` with an empty environment and a profile that denies everything except running that one executable and listing `/`, which the system loader does before the first instruction. It checks every reply and kills a helper that passes its deadline. The [integration test](../tests/integration/test_reader.py) runs a [probe](../tests/visual/document/probe.c) under the same profile. File reads, writes, sockets, services, signals, `fork` and `posix_spawn` all succeed without the profile and all fail with it. This has been exercised on macOS 27.3 only.
+On Mac, [`DocumentRenderer`](../apple/Sources/IchorReader/DocumentRenderer.swift) starts the helper through `sandbox-exec` with an empty environment and a profile that denies everything except running that one executable and listing `/`, which the system loader does before the first instruction. It checks every reply and kills a helper that passes its deadline. The [integration test](../tests/integration/test_reader.py) runs a [probe](../tests/visual/document/probe.c) under the same profile. File reads, writes, sockets, services, signals, `fork` and `posix_spawn` all succeed without the profile and all fail with it. This has been exercised on macOS 27.3 only.
 
 ### Fonts
 

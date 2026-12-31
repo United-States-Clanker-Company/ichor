@@ -1,9 +1,49 @@
 import AVFoundation
 import AppKit
 import Foundation
+import IchorCore
+import IchorReader
 
 @main
 struct DesktopTests {
+    @MainActor static func checkDownloadReplacement(in folder: URL) throws {
+        let target = folder.appending(path: "existing.txt")
+        var incoming = target.appendingPathExtension("ichordownload")
+        let before = Data("Keep until success".utf8)
+        let after = Data("Downloaded contents".utf8)
+        try before.write(to: target)
+        guard let approved = try Downloads.Replacement(confirmed: target) else { fatalError("Missing destination") }
+        try after.write(to: incoming)
+        try FileManager.default.removeItem(at: incoming)
+        guard try Data(contentsOf: target) == before else { fatalError("Cancellation removed the original") }
+        do {
+            _ = try approved.install(incoming)
+            fatalError("Accepted a missing download")
+        } catch {
+            guard try Data(contentsOf: target) == before else { fatalError("Failed replacement damaged the original") }
+        }
+        try after.write(to: incoming)
+        let updated = Data("Changed by its owner while the transfer was running".utf8)
+        try updated.write(to: target, options: .atomic)
+        do {
+            _ = try approved.install(incoming)
+            fatalError("Replaced a file that changed after permission")
+        } catch {
+            guard try Data(contentsOf: target) == updated else { fatalError("Concurrent edit was lost") }
+        }
+        var tag = URLResourceValues()
+        tag.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Ichor",
+                                    kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+        try incoming.setResourceValues(tag)
+        guard let fresh = try Downloads.Replacement(confirmed: URL(fileURLWithPath: target.path)) else {
+            fatalError("Updated file missing")
+        }
+        let installed = try fresh.install(incoming)
+        guard installed.path == target.path, try Data(contentsOf: target) == after,
+              try installed.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil,
+              !FileManager.default.fileExists(atPath: incoming.path) else { fatalError("Replacement lost data or quarantine") }
+    }
+
     @MainActor static func checkArtwork(in app: Bundle) async throws {
         guard let path = app.object(forInfoDictionaryKey: "ATSApplicationFontsPath") as? String,
               let url = app.resourceURL?.appending(path: path),
@@ -125,6 +165,7 @@ struct DesktopTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        try checkDownloadReplacement(in: folder)
         let page = folder.appending(path: "first page.html")
         let second = folder.appending(path: "second.html")
         let broken = folder.appending(path: "broken.html")

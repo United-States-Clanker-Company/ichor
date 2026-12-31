@@ -5,8 +5,8 @@ set -eu
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -Onone \
-    $(find apps/desktop/macOS -name '*.swift' ! -name Ichor.swift) tests/integration/DesktopTests.swift -o "$work/test" &
+tools/swift-mac.sh -Onone \
+    $(find apps/macos -name '*.swift' ! -name Ichor.swift) tests/integration/DesktopTests.swift -o "$work/test" &
 tests=$!
 tools/build-desktop.sh
 wait "$tests"
@@ -19,8 +19,8 @@ done
 echo "Bundled sample pages rendered"
 
 # Verify Metal GPU rendering matches Bloodletter's CPU software renderer bit-for-bit.
-xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O \
-    $(find apps/desktop/macOS -name '*.swift' ! -name Ichor.swift) \
+tools/swift-mac.sh -O \
+    $(find apps/macos -name '*.swift' ! -name Ichor.swift) \
     tests/visual/document/verify_metal_parity.swift -o "$work/metal_parity"
 "$work/metal_parity" "$app/MacOS/BloodletterReader" "$app/MacOS/Bloodletter" "$app/Resources/Fonts" tests/visual/document/corpus examples
 echo "Metal GPU vs Bloodletter CPU parity passed"

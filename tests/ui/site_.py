@@ -20,6 +20,9 @@ PAGES = {
     "/frame": '<title>Frame</title><iframe src="/two" width=300 height=200></iframe>',
     "/file": '<title>File</title><a id=d href="/slow.bin">Slow</a> <a id=e href="/evil">Evil</a> <a id=q href="/quick.txt">Quick</a> <a id=m href="mailto:a@example.org">Mail</a> <a id=l href="file:///etc/hosts">Local</a>',
     "/form": '<title>Form</title><form><input name=user autocomplete=username><input name=pw type=password autocomplete=current-password><button>Go</button></form>',
+    "/buttons": '<title>Buttons</title><form action="/two"><input name="draft" value="copper">'
+                '<button id="arrange" type="button">Arrange</button><button id="erase" type="reset">Reset</button>'
+                '<input id="blank" type="reset" value="Start over"><button id="send">Send</button></form>',
     "/media": '<title>Media</title><audio id=a loop src="/tone.wav"></audio><button>Play</button>',
 }
 PARAGRAPHS = ["A database can answer a range query without reading the whole table when an index keeps its keys in order.",
@@ -41,10 +44,14 @@ def tone():
     return b"RIFF" + (36 + len(data)).to_bytes(4, "little") + b"WAVEfmt " + (16).to_bytes(4, "little") + b"\1\0\1\0" + rate.to_bytes(4, "little") * 2 + b"\1\0\x08\0data" + len(data).to_bytes(4, "little") + data
 
 
-def png(width, height):
+def png(width, height, *, orientation=None):
     chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     rows = (b"\0" + bytes((200, 30, 60)) * width) * height
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    header = chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    if orientation is not None:
+        # Little-endian TIFF with one SHORT entry for the EXIF orientation.
+        header += chunk(b"eXIf", struct.pack("<2sHIHHHIII", b"II", 42, 8, 1, 274, 3, 1, orientation, 0))
+    return b"\x89PNG\r\n\x1a\n" + header + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -88,6 +95,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(tone(), "audio/wav")
         elif path == "/private-area":
             if self.headers.get("Authorization") == "Basic " + base64.b64encode(b"ada:secret").decode():
+                self.server.signed_in.append(self.path)
                 self.send(b"<title>Signed in</title>ok")
             else:
                 self.send(b"<title>Denied</title>no", code=401, WWW_Authenticate='Basic realm="Vault"')
@@ -148,10 +156,11 @@ class Server(ThreadingHTTPServer):
         """Killed browsers drop connections. That is part of the test."""
 
 
-def serve(pages=None):
-    server = Server(("127.0.0.1", 0), Handler)
+def serve(pages=None, *, handler=Handler):
+    server = Server(("127.0.0.1", 0), handler)
     server.pages = PAGES | (pages or {})
     server.hits, server.ranges, server.endless = [], [], 0
+    server.signed_in = []
     server.origin = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

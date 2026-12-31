@@ -1,4 +1,6 @@
+import BloodletterWeb
 import Foundation
+import IchorCore
 
 let syntheticKey = "synthetic-key-CANARYKEY"
 
@@ -153,6 +155,13 @@ struct Call: Decodable { let path: String; let authorization: String?; let body:
         session.review(); await session.finish()
         guard case .review(let first) = session.phase else { return check(false, "review: \(session.failure ?? "none")") }
         check(!first.text.contains("CANARY") && first.text.contains("23:40") && first.text.contains("https://rail.test/times/today"), "only the ticked passage is in the body")
+
+        var fallback = ContextDraft(profile: "home")
+        let shared = offer("generated", "Generated", url: "https://rail.test/link?token=CANARYKEY#CANARYFRAGMENT")
+        try fallback.add(shared, document("Link from \(shared.url.absoluteString)", ["Contents"]), passages: ["p1"])
+        let encoded = try fallback.seal(task: .question, question: "What?", provider: .claude).payload()
+        check(!String(decoding: encoded, as: UTF8.self).contains("CANARY") && fallback.sources[0].title == "Link from https://rail.test/link",
+              "a generated title retains its wording without repeating sign-in data")
 
         // Another profile and a private window each need their own agreement.
         await session.toggle(offers[2])
@@ -535,6 +544,8 @@ struct Call: Decodable { let path: String; let authorization: String?; let body:
 
     func plans() async throws {
         let site = SiteOrigin(typed: "site.test")!
+        check((try? AutomationPlan(title: "Bad scroll", sites: [site], steps: [.scroll(pages: .min)])) == nil,
+              "an extreme scroll entered in the drawer is refused without overflowing")
         let good = "{\"title\":\"T\",\"sites\":[\"site.test\"],\"steps\":[{\"kind\":\"open\",\"url\":\"https://site.test/a\"},{\"kind\":\"fill\",\"label\":\"Email\",\"value\":\"a@b.test\"}]}"
         let plan = try AutomationPlan(json: Data(good.utf8))
         check(try AutomationPlan(json: plan.json()) == plan, "a plan survives a round trip")

@@ -1,5 +1,10 @@
 import AppKit
+import BloodletterWeb
 import Foundation
+import IchorCore
+import IchorMetal
+import IchorReader
+import IchorUI
 import Metal
 
 /// Runs inside a trial copy of the app only. Reads one command per line and answers each with one line.
@@ -7,6 +12,7 @@ import Metal
 /// Zero SwiftUI, zero WebKit.
 @MainActor final class Driver {
     let browser: () -> Browser
+    private var retainedControl: NSAccessibilityElement?
     static var started = false
 
     init(_ browser: @escaping () -> Browser) { self.browser = browser }
@@ -36,8 +42,9 @@ import Metal
     }
 
     private var window: NSWindow {
-        // The newest ordinary window is the one a person would be using.
-        let next = NSApp.windows.last { $0.isVisible && $0.canBecomeKey && $0.identifier != nil } ?? NSApp.windows[0]
+        // Settings can come back to the front after a newer private window opens.
+        let visible = NSApp.windows.filter { $0.isVisible && $0.canBecomeKey && $0.identifier != nil }
+        let next = visible.first { $0.identifier?.rawValue == "Settings" } ?? visible.last ?? NSApp.windows[0]
         Focus.move(to: next)
         return next
     }
@@ -127,19 +134,38 @@ import Metal
             }
             controller?.hostView.renderNow()
             return "ok"
+        case "wheel", "sidebar_wheel":
+            guard let delta = Int32(rest), let ctrl = controller, let pane = ctrl.paneRect(for: browser.selected.id),
+                  let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                      wheel1: -delta, wheel2: 0, wheel3: 0) else { return "error bad wheel event" }
+            // The event is delivered to this trial view only. An NSEvent with
+            // no window uses the screen's bottom-left coordinate system.
+            let host = ctrl.hostView
+            let rect = verb == "wheel" ? pane : CGRect(x: 8, y: 120, width: 32, height: 120)
+            let point = host.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+            wheel.location = .zero
+            wheel.location = CGPoint(x: point.x, y: wheel.unflippedLocation.y - point.y)
+            guard let event = NSEvent(cgEvent: wheel), rect.contains(host.convert(event.locationInWindow, from: nil)) else {
+                return "error wheel outside pane"
+            }
+            host.scrollWheel(with: event)
+            await settle(80)
+            return "ok"
         case "scroll":
             guard let y = Double(rest) else { return "error bad scroll" }
-            if let reader = browser.selected.reader {
-                reader.scrollY = max(0, y)
-                reader.updatePosition(viewportHeight: Double(controller?.hostView.bounds.height ?? 700) - 80)
+            if browser.selected.reader != nil {
+                controller?.scrollReader(in: browser.selected, to: y)
             } else if let web = browser.selected.web {
                 web.scrollTo(y)
             } else {
-                browser.selected.localScrollY = max(0, y)
+                controller?.scrollLocal(in: browser.selected, to: y)
             }
             controller?.hostView.renderNow()
             await settle(40)
-            return "ok \(Int(browser.selected.web?.scrollY ?? browser.selected.reader?.scrollY ?? browser.selected.localScrollY))"
+            return "ok \(Int(browser.selected.reader?.scrollY ?? browser.selected.web?.scrollY ?? browser.selected.localScrollY))"
+        case "local_position":
+            guard browser.selected.frame != nil else { return "waiting" }
+            return String(browser.selected.localScrollY)
         case "page_info":
             guard let page = browser.selected.web else { return "error no page" }
             let blocks: [[String: Any]] = (page.layout?.blocks ?? []).map { b in
@@ -151,7 +177,13 @@ import Metal
                 "url": page.url.absoluteString,
                 "scrollY": page.scrollY,
                 "height": page.layout?.height ?? 0,
+                "contentHeight": page.contentHeight,
+                "viewportHeight": page.viewportHeight,
                 "paneWidth": Double(controller?.paneRect(for: browser.selected.id)?.width ?? 0),
+                "paneWidths": browser.shown.compactMap { controller?.paneRect(for: $0.id)?.width },
+                "layoutWidth": page.lastLayoutWidth,
+                "hasScene": page.scene != nil,
+                "failure": page.failure?.message ?? "",
                 "painted": page.painted,
                 "loading": page.loading,
                 "text": page.extracted?.full_document.blocksInOrder.map(\.ownText).joined(separator: "\n") ?? "",
@@ -180,6 +212,7 @@ import Metal
         case "focus":
             if let host = controller?.hostView { window.makeFirstResponder(host) }
             return "ok"
+        case "dropfocus": return window.makeFirstResponder(nil) ? "ok" : "error cannot release focus"
         case "command": return Commands.run(rest, in: browser) ? "ok" : "disabled"
         case "responder": return window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
         case "menu":
@@ -189,6 +222,10 @@ import Metal
             }
             return walk(NSApp.mainMenu!, "").filter { rest.isEmpty || $0.localizedCaseInsensitiveContains(rest) }.joined(separator: "; ")
         case "sweep": await browser.sweep(Pressure(rawValue: Int(rest) ?? 0)!); return "ok"
+        case "suspend":
+            guard let id = UUID(uuidString: rest), let tab = browser.tab(id) else { return "error no tab" }
+            _ = await browser.suspend(tab)
+            return tab.lifecycle.rawValue
         case "state":
             let tabs = browser.workspaces.flatMap { space in space.tabs.map { tab in
                 ["id": tab.id.uuidString, "title": tab.title, "url": tab.url?.absoluteString ?? "", "state": tab.lifecycle.rawValue, "preview": tab.preview != nil, "pinned": tab.pinned, "workspace": space.name,
@@ -196,6 +233,7 @@ import Metal
             } }
             let data = try JSONSerialization.data(withJSONObject: ["tabs": tabs, "workspace": browser.workspace.name, "panes": browser.workspace.layout.tabs.count, "panel": browser.panel.map { "\($0)" } ?? "",
                 "message": browser.message ?? "", "address": browser.address, "finder": browser.selected.web?.finder.map { "\($0.current)/\($0.count ?? -1)" } ?? "",
+                "searching": browser.isFinding, "findText": browser.findText,
                 "prompts": browser.selected.web?.prompts.map { $0.origin } ?? [], "private": browser.isPrivate, "key": NSApp.keyWindow != nil,
                 "downloads": browser.downloads.items.map { ["name": $0.record.file.lastPathComponent, "state": $0.record.state.rawValue, "received": $0.record.received] }] as [String: Any], options: .sortedKeys)
             return String(decoding: data, as: UTF8.self)
@@ -210,11 +248,16 @@ import Metal
             let targets = host.presentedHitTargets()
             let want = rest.trimmingCharacters(in: .whitespaces)
             var chosen: HitTarget?
-            if want == "a" {
+            if want.hasPrefix("prompt.") {
+                chosen = targets.first(where: {
+                    guard case .prompt(let id, let control) = $0.kind else { return false }
+                    return control == want && id != browser.selected.web?.prompts.first?.id
+                })
+            } else if want == "a" {
                 chosen = targets.first(where: { if case .documentLink = $0.kind { return true }; return false })
             } else if want == "a[download]" {
-                let dlHrefs = Set(browser.selected.web?.extracted?.controls.filter { $0.tag == "a" && $0.download }.map(\.href) ?? [])
-                chosen = targets.first(where: { if case .documentLink(let u, _) = $0.kind { return dlHrefs.contains(u.absoluteString) }; return false })
+                let dlHrefs = Set(browser.selected.web?.extracted?.controls.filter { $0.tag == "a" && $0.download }.compactMap { URL(string: $0.href) } ?? [])
+                chosen = targets.first(where: { if case .documentLink(let u, _) = $0.kind { return dlHrefs.contains(u) }; return false })
             } else if want == "button" || want == "input[type=submit]" {
                 chosen = targets.first(where: { if case .documentControl = $0.kind { return true }; return false })
             } else {
@@ -226,7 +269,7 @@ import Metal
                 chosen = targets.first(where: {
                     switch $0.kind {
                     case .documentLink(let url, _):
-                        if let resolvedHref { return url.absoluteString == resolvedHref }
+                        if let resolvedHref { return url == URL(string: resolvedHref) }
                         return url.absoluteString.contains(want)
                     case .documentControl(let cid, _):
                         if let ctrl = browser.selected.web?.extracted?.controls.first(where: { $0.id == cid }) {
@@ -238,14 +281,6 @@ import Metal
                 })
             }
             if let target = chosen {
-                // For links with target="_blank" or download, respect the HTML attribute when clicking!
-                if case .documentLink(let url, _) = target.kind,
-                   let linkCtrl = browser.selected.web?.extracted?.controls.first(where: { $0.tag == "a" && $0.href == url.absoluteString }),
-                   linkCtrl.target == "_blank" || linkCtrl.download {
-                    browser.selected.web?.activateLink(url, inNewTab: linkCtrl.target == "_blank", download: linkCtrl.download)
-                    await settle(40)
-                    return "ok"
-                }
                 let pt = CGPoint(x: target.frame.midX, y: target.frame.midY)
                 let winPt = host.convert(pt, to: nil)
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -350,30 +385,67 @@ import Metal
             }
             return "timeout"
         case "exclude": try await browser.exclude(rest, in: browser.workspace.context); return "ok"
-        case "recall": await browser.forget(.everything, in: browser.workspace.context); return "ok"
-        case "research":
-            let session = browser.research
-            guard let offer = session.host.offers().first else { return "error no pages" }
-            await session.toggle(offer)
-            session.question = rest
-            session.review()
-            let deadline = ContinuousClock.now + .seconds(8)
-            while ContinuousClock.now < deadline {
-                if case .review(let reviewed) = session.phase { await settle(200); return String(decoding: reviewed.body, as: UTF8.self) }
-                await settle(30)
+        case "recall": return await browser.forget(.everything, in: browser.workspace.context) ? "ok" : "error could not forget"
+        case "quicksubmit":
+            // Commit text and Return without letting a previous asynchronous search complete in between.
+            guard let host = window.contentView as? MetalHostView, host.delegate?.activeTextField() != nil else { return "error no editor" }
+            host.selectAll(nil)
+            host.insertText(rest, replacementRange: NSRange(location: NSNotFound, length: 0))
+            host.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            return "ok"
+        case "copy_address":
+            // Route the actual command to a disposable AppKit pasteboard.
+            // Never inspect, clear or replace the user's clipboard.
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            guard let method = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.general)) else {
+                return "error no pasteboard accessor"
             }
-            return "error \(session.failure ?? "no review")"
+            let isolated = imp_implementationWithBlock({ _ in board } as @convention(block) (AnyObject) -> NSPasteboard)
+            let previous = method_setImplementation(method, isolated)
+            defer {
+                method_setImplementation(method, previous)
+                imp_removeBlock(isolated)
+            }
+            guard NSPasteboard.general === board else { return "error pasteboard is not isolated" }
+            guard Commands.run("page.copy", in: browser) else { return "disabled" }
+            guard let url = board.string(forType: .URL) ?? board.string(forType: .fileURL), url == board.string(forType: .string) else {
+                return "error mismatched address formats"
+            }
+            return url
+        case "research_pages":
+            let session = browser.research
+            let options = session.host.offers().map { offer in
+                ["id": offer.id, "url": offer.url.absoluteString, "selected": session.source(for: offer) != nil] as [String: Any]
+            }
+            return String(decoding: try JSONSerialization.data(withJSONObject: options), as: UTF8.self)
+        case "research_request":
+            let session = browser.research
+            if case .review(let reviewed) = session.phase { return String(decoding: reviewed.body, as: UTF8.self) }
+            return session.failure ?? "none"
         case "reader":
             guard let reader = browser.selected.reader else { return "none" }
             let deadline = ContinuousClock.now + .seconds(8)
             while case .preparing = reader.surface, ContinuousClock.now < deadline { await settle(10) }
             if rest == "pdf" { return "\(try await reader.exportPDF().base64EncodedString())" }
+            if rest == "position" {
+                let line = reader.pieces.lazy.filter { $0.frame.maxY > reader.scrollY && $0.picture == nil }
+                    .min { $0.frame.minY < $1.frame.minY }
+                let info: [String: Any] = [
+                    "scrollY": reader.scrollY, "fraction": reader.position.fraction,
+                    "passage": reader.position.passage ?? "", "firstBlock": line?.block ?? "",
+                    "firstCharacter": line?.range.location ?? -1
+                ]
+                return String(decoding: try JSONSerialization.data(withJSONObject: info, options: .sortedKeys), as: UTF8.self)
+            }
             let kind = switch reader.surface {
             case .bloodletter: "bloodletter"
             case .failed(let reason): "failed \(reason)"
             case .preparing: "waiting"
             }
             return "\(kind) pictures=\(reader.pictures.count) matches=\(reader.matches.count) at=\(reader.position.passage ?? "") height=\(Int(reader.layout?.height ?? 0))"
+        case "snapshot_count":
+            return String(try await browser.memory(of: browser.workspace.context)?.snapshots().count ?? 0)
         case "opensaved":
             guard let saved = try await browser.memory(of: browser.workspace.context)?.snapshots().first else { return "error nothing saved" }
             await browser.openSnapshot(saved.id)
@@ -414,6 +486,31 @@ import Metal
             browser.select(target)
             _ = await resting
             return "ok"
+        case "surface_retry":
+            // Detach this trial's real Metal device for one submission.
+            // A sidebar change moves the document, its links and its AX nodes.
+            guard let host = controller?.hostView, let device = host.metalLayer.device else { return "error no device" }
+            let id = browser.selected.id
+            guard let pane = host.paneRects[id] else { return "error missing pane" }
+            let targets = host.presentedHitTargets().map(\.frame)
+            func accessibleFrames() -> [CGRect] {
+                (host.accessibilityChildren() as? [NSAccessibilityElement] ?? []).map { $0.accessibilityFrameInParentSpace() }
+            }
+            let nodes = accessibleFrames()
+            let count = MetalContext.shared.stats.framesSubmitted
+            host.metalLayer.device = nil
+            browser.settings.sidebarCollapsed.toggle()
+            host.renderNow()
+            host.metalLayer.device = device
+            guard count == MetalContext.shared.stats.framesSubmitted else { return "error submitted without a device" }
+            guard host.paneRects[id] == pane else { return "error pane advanced before presentation" }
+            guard targets == host.presentedHitTargets().map(\.frame) else { return "error hit testing advanced before presentation" }
+            guard nodes == accessibleFrames() else { return "error accessibility advanced before presentation" }
+            let deadline = ContinuousClock.now + .seconds(3)
+            while host.paneRects[id] == pane && ContinuousClock.now < deadline { await settle(30) }
+            guard MetalContext.shared.stats.framesSubmitted > count, host.paneRects[id] != pane,
+                  targets != host.presentedHitTargets().map(\.frame), nodes != accessibleFrames() else { return "error missing retry" }
+            return "ok"
         case "gpu_stats":
             let s = MetalContext.shared.stats
             let info: [String: Any] = [
@@ -426,6 +523,9 @@ import Metal
                 "lastGlyphCount": s.lastGlyphCount,
                 "lastImageCount": s.lastImageCount,
                 "totalAtlasUploads": s.totalAtlasUploads,
+                "allocatedBytes": MetalContext.shared.device.currentAllocatedSize,
+                "animating": Etching.isPlaying,
+                "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                 "hasMetalLayer": (controller?.hostView.layer is CAMetalLayer),
             ]
             let data = try JSONSerialization.data(withJSONObject: info, options: .sortedKeys)
@@ -437,16 +537,42 @@ import Metal
             host.renderNow()
             await settle(250)
             return FileManager.default.fileExists(atPath: url.path) ? "ok \(url.path)" : "error capture not written (set MTL_CAPTURE_ENABLED=1)"
-        case "a11y":
-            guard let host = controller?.hostView else { return "error no host" }
+        case "backdrop":
+            // A modal must exclude the underlying controls from the AX tree.
+            // Check their actual drawing layers before closing the panel.
+            guard let host = window.contentView as? MetalHostView else { return "error no host" }
+            host.renderNow()
+            guard let modal = host.layers.firstIndex(where: \.modal) else { return "error no modal" }
+            let labels = host.layers[..<modal].flatMap { layer in
+                layer.a11yNodes.filter { $0.id.hasPrefix(rest) && $0.frame.intersects(layer.clipRect) }.map(\.label)
+            }
+            return String(decoding: try JSONEncoder().encode(labels), as: UTF8.self)
+        case "a11y", "axpress", "axretain", "axretained":
+            guard let host = window.contentView as? MetalHostView else { return "error no host" }
             host.renderNow()
             let children = (host.accessibilityChildren() as? [NSAccessibilityElement]) ?? []
+            if verb == "axretain" {
+                retainedControl = children.first { $0.accessibilityIdentifier() == rest }
+                return retainedControl != nil ? "ok" : "error no accessible control"
+            }
+            if verb == "axretained" {
+                defer { retainedControl = nil }
+                return retainedControl?.accessibilityPerformPress() == true ? "pressed" : "blocked"
+            }
+            if verb == "axpress" {
+                guard let element = children.first(where: { $0.accessibilityIdentifier() == rest }),
+                      element.accessibilityPerformPress() else { return "error no accessible action" }
+                await settle(100)
+                return "ok"
+            }
             let items: [[String: Any]] = children.map { el in
                 let f = el.accessibilityFrameInParentSpace()
                 return [
                     "id": el.accessibilityIdentifier() ?? "",
                     "role": el.accessibilityRole()?.rawValue ?? "",
                     "label": el.accessibilityLabel() ?? "",
+                    "selected": el.isAccessibilitySelected(),
+                    "promptUser": el.accessibilityIdentifier() == "prompt.user" ? (el.accessibilityValue() as? String ?? "") : "",
                     "x": Int(f.minX), "y": Int(f.minY), "w": Int(f.width), "h": Int(f.height),
                 ]
             }

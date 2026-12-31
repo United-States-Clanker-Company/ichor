@@ -1,168 +1,138 @@
 ---
 name: verify-ichor
 description: >
-  Drive Ichor (macOS desktop browser, plus download site and Bloodletter
-  CLI/reader surfaces) the way a user does and capture proof. Use when
-  proving a change to Ichor, or when /prove needs this repo's harness.
+  Verify Ichor on Mac, iPhone and iPad with isolated app data, real browser
+  engines and local fixtures. Covers the shared Swift package, Bloodletter,
+  CLI, plugins and download site. Use for changes to Ichor and /prove.
 ---
 
 # Verify Ichor
 
-Primary surface: the signed macOS desktop browser `.build/Ichor.app`
-(`apps/desktop/macOS`).
+Run commands from the repository root. Use Python 3.9 or later, the pinned Blood
+compiler, Swift 6 and full Xcode. The Mac app requires macOS 27 and a
+logged-in graphical session. Mobile checks require Apple silicon and an
+installed iOS Simulator runtime supporting the requested models. The app
+targets iOS 17. The UI suite uses English system controls and defaults to
+iPhone 17. The tested iOS 27.3 runtime supports the full matrix.
 
-Secondary surfaces:
-- Download website (`site/`, assembled into `.build/site/` by `tools/build-site.sh --web`).
-- Headless Bloodletter CLI (`apps/headless`, verified via `tools/check.sh`).
-- Sandboxed Bloodletter reader helper (`apps/reader`, verified via `tests/integration/test_reader.py`).
+```sh
+verify=.agents/skills/verify-ichor/verify.py
+mkdir -p .build/verify-ichor
+run=$(mktemp -d "$PWD/.build/verify-ichor/proof.XXXXXX")
+```
 
-## Isolation
+Use a separate run directory for each proof. Leave logs, screenshots
+and test results there. Serialize builds that share `.build/Ichor.app`,
+`.build/xcode`, `.build/bloodletter` or `.build/site`. The test profiles
+and simulators are disposable. The build outputs are shared.
 
-Multiple verification runs can run side by side with a live user copy of
-Ichor.
+## Choose the evidence
 
-- `tests/ui/app.py` builds a temporary `Trial.app` copy of `.build/Ichor.app`
-  with bundle identifier `org.ichor.trial`, strips `CFBundleURLTypes`,
-  passes `-ApplePersistenceIgnoreState YES`, sets `ICHOR_HOME` to a
-  per-run temporary directory, and strips `*_API_KEY` environment
-  variables.
-- `tests/ui/Focus.swift` simulates key/main/visible window state inside
-  `Trial.app` alone so tests never steal keyboard focus from the user.
-- `tests/ui/site_.py` binds loopback HTTP on `127.0.0.1:0` (ephemeral
-  port); no internet access is required.
-- Never launch `.build/Ichor.app` without an isolated `ICHOR_HOME` when
-  testing destructive or state-changing flows, because it otherwise uses
-  `~/Library/Application Support/Ichor`.
-- Never use `killall Ichor` or `pkill Ichor`; kill only the PID reported
-  by your run (`ready <pid>`).
+| Change | First verification | Broader verification |
+| --- | --- | --- |
+| Shared Swift code | Build the Mac app, then `"$verify" apple --out "$run/apple"` | Desktop suite and both mobile engines |
+| Mac window, keyboard or Reader | `"$verify" ui -k reader --out "$run/reader"` | `tools/check-desktop.sh "$run/mac"` |
+| Start page | `"$verify" startpage --out "$run/start"` | `"$verify" ios --test StartAndBrowsing --matrix --out "$run/start-ios"` |
+| Mobile feature | `"$verify" ios --test ReaderRestoration --out "$run/reader-ios"` | `tools/check-ios.sh --output "$run/ios"` |
+| Bloodletter transport or engine boundary | `"$verify" ios --engines --test StartAndBrowsing --out "$run/engines"` | `tools/check.sh` and desktop and mobile suites |
+| CLI or provider plugin | `blood check` and `blood test` | `tools/check.sh` |
+| Artwork, distribution or website | `tools/check-products.sh --assets-only` | [Local site and disk image checks](features/download-site.md) |
 
-## Launch
+For the full offline workflow run `tools/check-all.sh --matrix`. It writes
+a fresh `.build/verify-ichor/workspace.*` directory, verifies Blood, the
+distribution and Xcode Mac builds, Swift tests, a locally built disk image,
+the site and both iOS schemes. Omit `--matrix` for one iPhone size.
+A release device build here is unsigned. Record any untested hardware,
+signing, entitlements and distribution requirements separately.
 
-Build the signed app bundle from the repository root:
+`tools/check.sh` builds `apps/headless` and `apps/reader`, verifies
+`engine/bloodletter` in a standalone copy, compares rendered pixels and
+frame streams, and checks offline provider previews and mock integration.
+It writes the retained-edit benchmark to `.perf/benchmark.json`.
+
+## Shared Swift and Mac
 
 ```sh
 tools/build-desktop.sh
+"$verify" apple --out "$run/apple"
+"$verify" doctor
 ```
 
-Wait for `Built <repo>/.build/Ichor.app` and `codesign --verify --deep --strict .build/Ichor.app` (both run inside `tools/build-desktop.sh`).
-
-To launch an isolated, agent-drivable instance, use `tests/ui/app.py`:
-
-```python
-from pathlib import Path
-from tempfile import TemporaryDirectory
-import sys
-sys.path.insert(0, "tests/ui")
-from app import App, build
-from site_ import serve
-```
-
-- `bundle = build(scratch_dir)` copies `.build/Ichor.app` to
-  `scratch_dir/Trial.app`, injects `tests/ui/Focus.swift` and
-  `tests/ui/Driver.swift`, and ad-hoc signs it.
-- `app = App(bundle, home_dir)` starts `Trial.app/Contents/MacOS/Ichor`
-  with `ICHOR_HOME=home_dir` (empty directory; Ichor creates and migrates
-  `Library.sqlite` on startup).
-- Ready signal: stdout prints `ready <pid>` and `app("activate")` returns
-  `ok`. Verify readiness by checking `app.state` returns JSON with a
-  non-empty `tabs` array and `key: true`.
-
-For the secondary surfaces:
-- Download site: `tools/build-site.sh --web` (ready when `.build/site/index.html` and `.build/site/Ichor.dmg` checksum verify `OK`).
-- Headless CLI & Bloodletter: `tools/check.sh`.
-
-## Doctor
-
-Run the read-only health check first whenever anything looks off:
+The Mac build packages the signed `.build/Ichor.app` with the Bloodletter
+helper, fonts, examples and artwork. Rebuild after source or asset changes.
+The `apple` command runs `swift test --package-path apple -j 3` with
+`ICHOR_APP_BUNDLE` set to this bundle and saves `swift.log`. It covers the
+shared session, storage, document and Bloodletter browsing code. The
+Etching test reads a frame of the bundled video into a Metal texture and checks that
+stopping playback detaches every output and releases the movie. The
+WebKit tests require iOS. The `doctor` command checks the signature and
+resources, builds an isolated Trial.app and verifies its start tab,
+key window and clean exit. It launches the trial in a graphical session.
 
 ```sh
-.agents/skills/verify-ichor/verify.py doctor
+"$verify" ui -k keyboard --out "$run/keyboard"
+"$verify" ui -k metal_runtime --out "$run/metal"
+"$verify" startpage --out "$run/start"
+tools/check-desktop.sh "$run/mac"
 ```
 
-Doctor checks:
-1. `.build/Ichor.app` exists and passes `codesign --verify --deep --strict`.
-2. Required resources (`Pass.jpg`, `Pass.mp4`, `Fonts/GrenzeGotisch.ttf`) are present inside `.build/Ichor.app/Contents/Resources/`.
-3. A fresh isolated `Trial.app` launches with an empty `ICHOR_HOME`, prints `ready <pid>`, reports `key: true` and `Start Page` in `state`, returns a valid window ID from `window`, and exits cleanly on `quit`.
+The Mac `-k` filter matches substrings of test names in
+`tests/ui/test_app.py`. Omit it for all cases. The desktop script also
+checks bundled examples, Metal and CPU pixel parity, lifecycle, Recall,
+the reader helper, automation and research with mock providers. Inspect
+the Recall log for corpus-dependent checks skipped in offline mode.
 
-## Drive
+For a custom flow, use `App` and `build` from `tests/ui/app.py` and `serve`
+from `tests/ui/site_.py`. Follow `Case` in `tests/ui/test_app.py`.
+`build(scratch)` injects `Focus.swift` and `Driver.swift` into a trial copy
+with its own bundle ID and no URL registrations. `App(bundle, home)` sets
+an absolute temporary `ICHOR_HOME` when given an absolute home path,
+ignores saved window state and strips API keys. Verify `app.state`,
+`app("window")` and the visible result with `app.shot(path)`.
 
-Prefer the repository's existing harnesses in this order:
+- Drive real shortcuts through `key cmd+l`, `type <loopback URL>`,
+  `key return`, `until <title>`, `key cmd+k` and `key cmd+shift+r`.
+- Use `page_info`, `pageclick #id`, `scroll 240`, `reader position`,
+  `a11y`, `gpu_stats`, `state` and `failure` for observations.
+- Use `command pane.right` or `command pane.close` for registered commands
+  in `apps/macos/Browser/Commands.swift`. Check the actual Metal window.
 
-1. **Targeted UI suite** (`tests/ui/test_app.py`):
-   ```sh
-   python3 -B tests/ui/test_app.py -k <test_name> --shots .build/verify-ichor/<run-id>
-   ```
-   Available `-k` cases include `keyboard`, `restore`, `damage`,
-   `kill_during_writes`, `downloads`, `pages`, `profiles`, `lifecycle`,
-   `recall`, `reader`, `scale`, `crashes`, `other_windows`,
-   `not_reopening`, `posing`, `forgetting`, `hostile_reader`,
-   `automation_ends`, `automation`, and `research`.
+## iPhone and iPad
 
-2. **Start Page animation & playback proof** (bundled helper):
-   ```sh
-   .agents/skills/verify-ichor/verify.py startpage --out .build/verify-ichor/<run-id>
-   ```
+```sh
+"$verify" ios --product standard --device compact --test StartAndBrowsing --out "$run/compact"
+"$verify" ios --product experimental --device tablet --test FormsAndDownloads --out "$run/tablet"
+"$verify" ios --release --test Performance --out "$run/performance"
+```
 
-3. **Custom interactive drive** via `tests/ui/Driver.swift` line protocol
-   through `App(bundle, home)`:
-   - Keyboard: `key cmd+l`, `key cmd+t`, `key cmd+k`, `key cmd+d`,
-     `key cmd+shift+r`, `key cmd+y`, `key cmd+f`, `key return`,
-     `key escape`.
-   - Typing & waiting: `type <text>`, `until <exact page title>`,
-     `wait <ms>`.
-   - Commands by stable ID (`apps/desktop/macOS/Browser/Commands.swift`):
-     `command go.location`, `command pane.right`, `command pane.close`,
-     `command view.downloads`, `command page.reader`.
-   - Page DOM & clicks by CSS selector: `js <expr>`, `pageclick <css>`.
-   - Inspection: `state`, `window`, `windows`, `reader`, `reader pdf`,
-     `remembered <word>`, `failure`, `automation`, `sweep <0|1|2>`.
+The `ios` command delegates to `python3 -B tests/ios/run.py`. It defaults
+to both products, one phone and all cases. Repeat `--device` or `--test`
+to select more. Use `--matrix` for every size. `--out` maps to the driver's
+`--output` and must name a new directory. Omit it for automatic output.
+See [mobile test cases and evidence](features/mobile.md).
 
-4. **Full repo verification suites**:
-   - Desktop (builds app, runs `DesktopTests`, bundled examples, `unit`,
-     `intelligence`, `reader`, `ui`, `recall --offline`):
-     ```sh
-     tools/check-desktop.sh .build/verify-ichor/<run-id>
-     ```
-   - Bloodletter engine, CLI, plugins, reader, and benchmarks:
-     ```sh
-     tools/check.sh
-     ```
+`tools/check-ios.sh` adds share checks, unsigned Release builds and product
+audits for both arm64 device targets. It runs the simulator driver with
+`--engines`, including the protected Share inbox, helper and static-library
+comparisons and real WebKit integration tests on the first disposable
+simulator.
 
-## Evidence
+## Isolation and cleanup
 
-Store evidence under `.build/verify-ichor/<run-id>/` (git-ignored by
-`/.build/` and preserved across cleanup).
+- Use only temporary libraries, loopback sites, synthetic credentials and
+  mock providers. Do not open the regular Mac library or run tests on a
+  user's simulator. The mobile driver uninstalls apps between cases.
+- Close each trial with `app.quit()`. Use `app.kill()` only for the trial
+  you started. Shut down the fixture with `server.shutdown()` and
+  `server.server_close()`. Use `TemporaryDirectory` for scratch data.
+- The mobile runner creates a new simulator per size and removes it on
+  exit. For an interrupted run, identify its exact UDID from that run's
+  log before cleanup. Avoid broad process and simulator cleanup commands.
+- Inspect before and after screenshots, logs and relevant effects such
+  as a restored line of text, file bytes or private canaries absent from
+  storage. Preserve stderr on failure. Record missing captures explicitly.
 
-For every proof, capture:
-- Before and after `state` JSON (or probe JSON) saved to `<out>/report.json`.
-- Window screenshots via `App.shot(path)` or `screencapture -x -o -l <windowNumber> <out>/<name>.png`.
-- Side effects matching the claim (e.g., `Library.sqlite` `PRAGMA integrity_check`, `com.apple.quarantine` xattr on downloads, `grep` absence of private/forgotten canaries in `ICHOR_HOME`, `cmp -s` for shared site assets, or pixel difference across timed frames for animations).
-- Process `stderr` log if non-empty.
-
-Evidence must remain in `.build/verify-ichor/<run-id>/` after cleanup.
-
-## Cleanup
-
-1. Stop every `Trial.app` started by this run: call `app.quit()`, or
-   `app.kill()` (targets `app.process.pid` only) if unresponsive.
-2. Shut down every loopback `site_.serve()` server (`server.shutdown()`).
-3. Remove the run's temporary `scratch` directory (`Trial.app` copy and
-   temporary `ICHOR_HOME`), which `TemporaryDirectory` cleans up
-   automatically in Python helpers.
-4. Confirm no process with the run's recorded PID remains (`ps -p <pid>`)
-   and confirm the evidence files remain in `.build/verify-ichor/<run-id>/`.
-
-## Helpers
-
-Executable script in this skill directory:
-`.agents/skills/verify-ichor/verify.py`
-
-Invocations:
-- `.agents/skills/verify-ichor/verify.py doctor` — read-only health check on `.build/Ichor.app` and a fresh isolated `Trial.app`.
-- `.agents/skills/verify-ichor/verify.py startpage --out .build/verify-ichor/<run-id>` — drives the Start Page animation, split-pane dual rendering, navigation pause, and new-tab resume, saving `report.json` and frame PNGs.
-- `.agents/skills/verify-ichor/verify.py ui -k <filter> --out .build/verify-ichor/<run-id>` — runs filtered `tests/ui/test_app.py` cases with screenshots saved to `--out`.
-
-## Feature map
-
-See [features/README.md](features/README.md) for the maintained list of
-user-facing features and how to drive and observe each one.
+See the [feature map](features/README.md) for focused checks.
+After changing this harness, run
+`python3 -B -m unittest discover -s .agents/skills/verify-ichor -p 'test_verify.py'`
+to check command routing without building or launching any app.

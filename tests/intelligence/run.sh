@@ -6,8 +6,8 @@ cd "$(dirname "$0")/../.."
 export PATH="$PATH:$HOME/.blood/bin"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-native=apps/desktop/macOS
-xcrun swiftc -parse-as-library -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O \
+native=apps/macos
+tools/swift-mac.sh -O \
     $(find "$native" -name '*.swift' ! -name Ichor.swift) tests/intelligence/*.swift -o "$work/test" &
 compiler=$!
 python3 tests/intelligence/server.py "$work" build

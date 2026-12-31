@@ -1,44 +1,36 @@
-# Feature: Browsing, tabs, splits & session restore
+# Mac browsing, tabs, splits and restoration
 
-## What it is
+Use `⌘L` for addresses, `⌘K` for the command palette, `⌘F` for find,
+`⌘T` to add a tab and `⇧⌘T` to reopen a closed tab. Split right with
+`⌘D`, switch panes with `⌃⌘[` and `⌃⌘]`, and close a pane with `⌃⌘W`.
 
-Users navigate websites with `⌘L`, switch tabs and commands via the
-command palette (`⌘K`), find text in pages (`⌘F`), split panes side by
-side (`⌘D`), organize pinned tabs, groups, and workspaces, and recover
-tabs, panes, scroll offsets, and back history after a quit or crash.
-
-## How a user reaches it
-
-1. Press `⌘L`, type an address, and press Return.
-2. Press `⌘T` for a new tab, `⌘K` to search tabs/commands/workspaces,
-   `⌘F` to find in page, `⌘D` to split right, `⌃⌘[` / `⌃⌘]` to switch
-   panes, `⌃⌘W` to close a pane, and `⌘W` / `⇧⌘T` to close and reopen tabs.
-3. Quit (`⌘Q`) or crash the app and reopen to restore session state.
-
-## How the harness drives it
+Use the variables from [Verify Ichor](../SKILL.md) after building the
+Mac bundle.
 
 ```sh
-.agents/skills/verify-ichor/verify.py ui -k keyboard --out .build/verify-ichor/<run-id>
-.agents/skills/verify-ichor/verify.py ui -k restore --out .build/verify-ichor/<run-id>
+"$verify" ui -k keyboard --out "$run/keyboard"
+"$verify" ui -k test_restore --out "$run/restore"
+"$verify" ui -k test_sample_restore --out "$run/sample"
+"$verify" ui -k lifecycle --out "$run/lifecycle"
+"$verify" ui -k test_form_buttons --out "$run/forms"
 ```
 
-Driver commands exercised (`tests/ui/test_app.py`, `tests/ui/Driver.swift`):
-`key cmd+l`, `type <url>`, `until <title>`, `key cmd+k`, `key cmd+f`,
-`key cmd+d`, `key cmd+ctrl+[`, `key cmd+ctrl+w`, `key cmd+opt+p`,
-`key cmd+opt+g`, `key cmd+ctrl+n`, `js scrollTo(...)`, `kill()`, `quit()`.
+- Inspect `find.png` for the wrapped match count and `split.png` for the
+  two visible panes. Use `page_info` to confirm painting and pane widths.
+- Inspect `invalid-destination.png` and `reservation.png`. Pressing the
+  invalid button must leave the page open with a message. Return in the
+  copies field must send one GET to the default button’s destination.
+- The restoration test uses `scroll 1500`, kills its own trial and opens
+  the same temporary library. Check tab order, pinning, focus and the
+  `archived`, `active` and `warm` states. The live page should return within
+  three points of the original offset. A normal quit at 800 points
+  should preserve that position and the Back history.
+- In `sample-place.png` and `sample-restored.png`, Blue Orbit should show
+  the same lines. `local_position` should report the same nonzero offset
+  after a critical sweep and relaunch without any fixture requests.
+- The lifecycle test uses `sweep 2` to check that unsaved text protects a
+  tab. See [Reader restoration](reader-and-offline.md) for the independent
+  reading surface and [mobile tests](mobile.md) for the sheet and iPad.
 
-## Observable end state
-
-- Both `keyboard` and `restore` print `ok` and exit `0`.
-- `find.png` and `split.png` in `.build/verify-ichor/<run-id>/` show the
-  find bar (`24/24` wrap) and two side-by-side panes.
-- After `kill()` and relaunch, `Library.sqlite` restores tab order,
-  pinned state, focus, lifecycle states (`archived`, `active`, `warm`),
-  scroll position (`scrollY` within 3 px), and Back history (`⌘[`).
-
-## Gotchas
-
-- `tests/ui/test_app.py` requires `.build/Ichor.app` to exist first; run
-  `tools/build-desktop.sh` after Swift changes.
-- `tests/ui/Focus.swift` simulates window focus inside `Trial.app`; do not
-  switch to real `CGEvent` injection, which would steal the user's keyboard.
+Keep input inside the trial's event queue. The independent Mac engine
+supports `pageclick`, `control`, `focus` and `scroll` in the driver.

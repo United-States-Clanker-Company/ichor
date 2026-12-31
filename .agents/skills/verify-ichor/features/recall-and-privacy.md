@@ -1,49 +1,29 @@
-# Feature: Local Recall search, private windows & forgetting
+# Local Recall and private Mac windows
 
-## What it is
+On a normal article, wait for the driver's `remembered <word>` before
+checking search. Use `⌘Y` and a phrase plus date such as
+`cinnamon llama today`. Select the match and verify the paragraph is
+visible. Open a private window with `⇧⌘N` and close it after the visit.
 
-Ichor indexes visited non-sensitive pages locally per profile so users can
-press `⌘Y`, search by phrase and date, and jump straight to the matching
-passage. Login pages and private windows (`⇧⌘N`) are never persisted to
-disk, and excluding a site or forgetting history removes stored text,
-downloads metadata, backups, and tab preview pictures.
-
-## How a user reaches it
-
-1. Visit an article page and wait for indexing.
-2. Press `⌘Y`, type words and a date (e.g. `cinnamon llama today`), and
-   press Return to jump to the matching passage.
-3. Press `⇧⌘N` for a Private window, visit pages, and close the window.
-4. Exclude a site or forget history from Settings → Memory.
-
-## How the harness drives it
+Use the variables from [Verify Ichor](../SKILL.md). Test deletion and
+exclusion only in temporary trial libraries.
 
 ```sh
-.agents/skills/verify-ichor/verify.py ui -k recall --out .build/verify-ichor/<run-id>
-.agents/skills/verify-ichor/verify.py ui -k forgetting --out .build/verify-ichor/<run-id>
-.agents/skills/verify-ichor/verify.py ui -k profiles --out .build/verify-ichor/<run-id>
+"$verify" ui -k recall --out "$run/recall"
+"$verify" ui -k forgetting --out "$run/forgetting"
+"$verify" ui -k profiles --out "$run/profiles"
 ```
 
-Driver commands exercised (`tests/ui/test_app.py`):
-`remembered <word>`, `key cmd+y`, `key cmd+shift+n`, `closewindow`,
-`recall forget`, `exclude localhost`, followed by `grep -rlaE` across
-`ICHOR_HOME` on disk.
+- Inspect `recall.png`, `history.png` and `private.png`. Verify that the
+  matching paragraph falls within the visible viewport.
+- The trial scans its temporary home for unique private, login and
+  forgotten text after quitting. The exclusion test first verifies that
+  back entries, download metadata and previews exist. It then excludes
+  `localhost` and checks the profile and backups again.
+- `tests/recall/run.sh --offline` runs behaviour and scale checks. A
+  missing corpus under `.perf/recall-corpus` skips the quality check and
+  returns status 3. Report that omission even when the enclosing desktop
+  suite succeeds.
 
-## Observable end state
-
-- `recall`, `forgetting`, and `profiles` print `ok` and save `recall.png`,
-  `history.png`, and `private.png` in `.build/verify-ichor/<run-id>/`.
-- Selecting a Recall result scrolls the matching paragraph into the visible
-  viewport (`0 <= top < 760`).
-- Disk scans over `ICHOR_HOME` after quitting find zero occurrences of
-  private-window canaries, login-page text, forgotten words, or excluded
-  site entries/previews.
-
-## Gotchas
-
-- Recall indexes pages asynchronously after page settle; use the driver's
-  `remembered <word>` command instead of a fixed sleep when checking
-  indexed content.
-- Recall quality benchmarks (`tests/recall/run.sh`) require a local corpus
-  under `.perf/recall-corpus`; pass `--offline` when only verifying
-  behaviour and scale tests.
+See [mobile verification](mobile.md) for profile and privacy checks in
+the app and share-extension containers.

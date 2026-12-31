@@ -1,0 +1,72 @@
+namespace reader_ffi
+
+// Only opaque generation-checked handles cross the boundary. Swift's serial queue can move a
+// session between threads. A lease gives one call exclusive ownership until restore or retire.
+struct Reader {
+    session: reader_session.Session
+    reply: Vec<u8> = []
+}
+
+@export("ichor_reader_create")
+pub fn create() -> u64 {
+    let reader = Reader { session: reader_session.Session.new() }
+    match std.hot.try_box_new_shared(move reader) {
+        .Ok(handle) => handle,
+        .Err(_) => 0
+    }
+}
+
+/// Borrow input for this call. Return the response kind and exact payload length, keeping a
+/// single pending frame until copied or destroyed. No document or glyph data is replayed.
+@export("ichor_reader_request")
+pub fn request(handle: u64, kind: u8, payload: [u8], mut length: u32) -> u8 {
+    length = 0
+    let claim = std.hot.try_box_lease(handle, std.hot.box_key<Reader>())
+    match move claim {
+        .Claimed((lease, reader)) => {
+            if !reader.reply.is_empty() {
+                std.hot.box_restore(move lease, move reader)
+                return 0
+            }
+            reader.reply = if payload.len() > reader_session.payload_limit(kind) {
+                reader_session.refusal("framing", "request is larger than its limit")
+            } else { reader.session.answer(kind, payload) }
+            length = (reader.reply.len() - reader_session.HEADER).to_u32()
+            let result = reader.reply[4]
+            std.hot.box_restore(move lease, move reader)
+            result
+        }
+        .Invalid | .Busy => 0
+    }
+}
+
+/// Copy only the payload into an exactly sized, caller-owned destination.
+@export("ichor_reader_copy")
+pub fn copy(handle: u64, mut destination: [u8]) -> u8 {
+    let claim = std.hot.try_box_lease(handle, std.hot.box_key<Reader>())
+    match move claim {
+        .Claimed((lease, reader)) => {
+            if reader.reply.is_empty() || destination.len() != reader.reply.len() - reader_session.HEADER {
+                std.hot.box_restore(move lease, move reader)
+                return 0
+            }
+            std.slice.copy_bytes(mut destination, reader.reply[reader_session.HEADER..])
+            reader.reply = []
+            std.hot.box_restore(move lease, move reader)
+            1
+        }
+        .Invalid | .Busy => 0
+    }
+}
+
+@export("ichor_reader_destroy")
+pub fn destroy(handle: u64) -> u8 {
+    let claim = std.hot.try_box_lease(handle, std.hot.box_key<Reader>())
+    match move claim {
+        .Claimed((lease, _)) => {
+            std.hot.box_retire(move lease)
+            1
+        }
+        .Invalid | .Busy => 0
+    }
+}
