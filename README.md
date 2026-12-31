@@ -55,14 +55,31 @@ Vercel publishes [ichor.rip](https://ichor.rip/) from `master` and builds previe
 
 On an Apple silicon Mac, `tools/build-site.sh` builds a self-contained site. It reads `CFBundleShortVersionString` from the signed app to name the disk image, for example `Ichor-0.3.0-macos-arm64.dmg`. The download link, suggested filename and SHA-256 file use the same name.
 
-To ship a new build, sign in to the Vercel CLI with access to the team and run these commands from the repository root.
+To prepare a local image, run these commands from the repository root. This defaults to ad hoc signing for development.
 
 ```sh
 tools/build-site.sh
 tools/check-products.sh --site .build/site .build/Ichor.app
-read -r digest image < .build/site/*.dmg.sha256
-vercel env run --project ichor --scope united-states-clanker-company --environment development -- \
-    env -u VERCEL_OIDC_TOKEN vercel blob put ".build/site/$image" --access public --pathname "$digest/$image"
+```
+
+For a public release, sign both Bloodletter helpers and then the app with **Developer ID Application**, the hardened runtime and secure timestamps. Keep the app's [entitlements](apps/macos/Ichor.entitlements). Package the signed app with the Applications shortcut, sign the DMG with the same identity, [notarize the DMG and staple the ticket](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). Place that final DMG in `.build/site` in place of the local image.
+
+Check the ticket and Gatekeeper assessment before publishing. Stapling changes the bytes, so recompute the checksum last. Sign in to the Vercel CLI with access to the team.
+
+```sh
+read -r _ image < .build/site/*.dmg.sha256
+(
+    set -e
+    cd .build/site
+    codesign --verify --strict "$image"
+    xcrun stapler validate "$image"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$image"
+    shasum -a 256 "$image" > "$image.sha256"
+    read -r digest image < "$image.sha256"
+    cd ../..
+    vercel env run --project ichor --scope united-states-clanker-company --environment development -- \
+        env -u VERCEL_OIDC_TOKEN vercel blob put ".build/site/$image" --access public --pathname "$digest/$image"
+)
 ```
 
 After the upload succeeds, pin the filename and digest together. Verify the uploaded copy before committing `site/download.sha256`. Keep older downloads so earlier commits can still build.
@@ -72,8 +89,6 @@ cp ".build/site/$image.sha256" site/download.sha256
 tools/build-site.sh --web
 tools/check-products.sh --assets-only --site .build/site --published
 ```
-
-The disk image contains `Ichor.app` and a shortcut to Applications. The default build signs the app ad hoc and does not notarize it.
 
 ## What it does on Mac
 
