@@ -16,7 +16,7 @@ case "$mode" in
     --web)
         if ! read -r digest image < site/download.sha256 ||
             ! printf '%s\n' "$digest" | grep -Eq '^[0-9a-f]{64}$' ||
-            ! printf '%s  %s\n' "$digest" "$image" | cmp -s - site/download.sha256; then
+            [ "$(cat site/download.sha256)" != "$digest  $image" ]; then
             echo "Invalid download checksum in site/download.sha256" >&2
             exit 1
         fi ;;
